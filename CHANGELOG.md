@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.1 (2026-12-27)
+
+- 变更范围: `v0.6.0` -> `v0.6.1` (共 1 条提交)
+- 版本策略: patch (缺陷修复与发布流水线修复，递增修订号)
+
+### 问题修复 (Fixes)
+
+- 修复自包含单文件版（`-win-x64-full`）未内嵌 WPF 原生库（`PresentationNative_cor3.dll`、`wpfgfx_cor3.dll` 等）导致启动时报 `DllNotFoundException` 崩溃的问题；默认启用 `IncludeNativeLibrariesForSelfExtract=true` 并在发布流水线新增单文件伴生文件遗漏校验 (`48d634f`)
+
 ## v0.6.0 (2026-12-27)
 
 - 变更范围: `v0.5` -> `v0.6.0` (共 1 条提交)
