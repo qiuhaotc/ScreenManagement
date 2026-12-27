@@ -11,6 +11,8 @@
     <AssemblyName>ScreenManagement</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyTitle>屏幕管理|Screen Management</AssemblyTitle>
+    <!-- WPF 自包含单文件发布时自动内嵌原生 DLL（PresentationNative/wpfgfx 等），避免只打包 exe 时运行时报 DllNotFoundException -->
+    <IncludeNativeLibrariesForSelfExtract Condition="'$(IncludeNativeLibrariesForSelfExtract)' == '' and '$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
 
   <ItemGroup>

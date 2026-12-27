@@ -190,6 +190,7 @@ jobs:
             --self-contained true `
             --output "./$env:PUBLISH_DIR/win-x64-full" `
             -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -p:DistributionFlavor=full `
             -p:DebugType=none
@@ -214,8 +215,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $fullExe = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64-full/ScreenManagement.exe"
-          $fddExe  = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64/ScreenManagement.exe"
+          $fullPublishDir = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64-full"
+          $fddPublishDir  = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64"
+          $fullExe = Join-Path $fullPublishDir 'ScreenManagement.exe'
+          $fddExe  = Join-Path $fddPublishDir 'ScreenManagement.exe'
+
+          foreach ($dirPath in @($fullPublishDir, $fddPublishDir)) {
+            $extraFiles = @(Get-ChildItem -LiteralPath $dirPath -Recurse -File | Where-Object { $_.Name -ne 'ScreenManagement.exe' })
+            if ($extraFiles.Count -gt 0) {
+              $names = ($extraFiles | ForEach-Object { $_.Name }) -join ', '
+              throw "Single-file publish output in '$dirPath' contains unbundled files that would be dropped from the archive: $names"
+            }
+          }
 
           foreach ($exePath in @($fullExe, $fddExe)) {
             if (-not (Test-Path -LiteralPath $exePath)) {

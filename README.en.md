@@ -62,7 +62,7 @@ dotnet restore
 dotnet build
 dotnet run --project src/ScreenManagement.UI
 dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj
-dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
 ### CI/CD & Release
