@@ -27,4 +27,16 @@
     <ProjectReference Include="..\ScreenManagement.Business\ScreenManagement.Business.csproj" />
   </ItemGroup>
 
+  <Target Name="AddDistributionFlavorMetadata" BeforeTargets="GetAssemblyAttributes">
+    <PropertyGroup>
+      <_ResolvedDistributionFlavor Condition="'$(DistributionFlavor)' != ''">$(DistributionFlavor)</_ResolvedDistributionFlavor>
+      <_ResolvedDistributionFlavor Condition="'$(_ResolvedDistributionFlavor)' == '' and '$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true'">full</_ResolvedDistributionFlavor>
+      <_ResolvedDistributionFlavor Condition="'$(_ResolvedDistributionFlavor)' == '' and '$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'false'">framework-dependent</_ResolvedDistributionFlavor>
+      <_ResolvedDistributionFlavor Condition="'$(_ResolvedDistributionFlavor)' == ''">unknown</_ResolvedDistributionFlavor>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="DistributionFlavor" Value="$(_ResolvedDistributionFlavor)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

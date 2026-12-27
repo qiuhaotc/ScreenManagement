@@ -22,6 +22,7 @@
 - 🔗 **组合动作**: 一次快捷键执行多个操作（如切换扩展模式 + 开启 HDR）
 - 📌 **系统托盘**: 托盘图标实时反映当前状态，右键菜单快速操作
 - 🚀 **开机自启**: 支持静默启动到系统托盘
+- 🔄 **检查更新与自动安装**: 从托盘菜单或「关于」窗口检查 GitHub 最新版本，自动匹配当前版本类型（自包含 / 框架依赖）、校验 SHA-256 并通过后台脚本无占用原地更新重启
 
 ## 📋 系统要求
 
@@ -75,10 +76,10 @@ dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj
 dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
 ```
 
-### CI/CD
+### CI/CD 与版本发布
 
-- Push 到 `main` 或向 `main` 提交 PR 时，自动执行构建和单元测试
-- Push `v*` 标签（如 `v1.0`、`v0.0.1`）时，自动测试、发布并创建 GitHub Release
+- Push 到 `main` 或向 `main` 提交 PR 时，自动执行构建、单元测试与发布脚本校验
+- 采用三段式语义化版本 `vMAJOR.MINOR.PATCH`（以 `Directory.Build.props` 中的 `<Version>` 为单一来源），通过 `./build/Publish-Release.ps1` 自动计算版本号、更新 `CHANGELOG.md` 并推送 annotated tag，触发 `.github/workflows/release.yml` 校验版本一致性、测试、打包双版本单文件与 `release-metadata.json` 并发布 GitHub Release
 
 ### 项目结构
 
@@ -88,8 +89,10 @@ ScreenManagement/
 │   ├── ScreenManagement.Business/   # 业务逻辑层
 │   ├── ScreenManagement.UI/         # WPF 界面层
 │   └── ScreenManagement.Test/       # 测试层
+├── build/                           # 版本计划与自动发布脚本
 ├── .github/workflows/               # CI/CD
 ├── docs/                            # 设计文档
+├── CHANGELOG.md                     # 版本变更记录
 └── README.md
 ```
 

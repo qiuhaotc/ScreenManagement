@@ -17,6 +17,7 @@ namespace ScreenManagement.UI;
 public partial class App : System.Windows.Application
 {
     private readonly IHost _host;
+    private UpdateWindow? _activeUpdateWindow;
 
     public App()
     {
@@ -30,6 +31,7 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<IConfigService, ConfigService>();
         builder.Services.AddSingleton<IAutostartService, AutostartService>();
         builder.Services.AddSingleton<ICompositeActionService, CompositeActionService>();
+        builder.Services.AddSingleton<IAppUpdateService, GitHubAppUpdateService>();
 
         // ========== UI 层服务 ==========
         builder.Services.AddSingleton<TrayIconService>();
@@ -39,11 +41,13 @@ public partial class App : System.Windows.Application
         builder.Services.AddTransient<MainViewModel>();
         builder.Services.AddTransient<HotkeySettingsViewModel>();
         builder.Services.AddTransient<AboutViewModel>();
+        builder.Services.AddTransient<UpdateViewModel>();
 
         // ========== Windows ==========
         builder.Services.AddTransient<MainWindow>();
         builder.Services.AddTransient<HotkeySettingsWindow>();
         builder.Services.AddTransient<AboutWindow>();
+        builder.Services.AddTransient<UpdateWindow>();
 
         // ========== 日志 ==========
         builder.Logging.AddDebug();
@@ -61,13 +65,59 @@ public partial class App : System.Windows.Application
     /// <summary>DI 容器</summary>
     public IServiceProvider Services => _host.Services;
 
+    /// <summary>显示检查更新窗口（防止重复打开）</summary>
+    public void ShowUpdateWindow(Window? owner = null, bool modal = false)
+    {
+        if (_activeUpdateWindow != null)
+        {
+            if (_activeUpdateWindow.WindowState == WindowState.Minimized)
+                _activeUpdateWindow.WindowState = WindowState.Normal;
+            _activeUpdateWindow.Activate();
+            return;
+        }
+
+        var updateWindow = GetRequiredService<UpdateWindow>();
+        var effectiveOwner = owner ?? (MainWindow is { IsVisible: true } ? MainWindow : null);
+        if (effectiveOwner is { IsVisible: true })
+        {
+            updateWindow.Owner = effectiveOwner;
+            updateWindow.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            updateWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            updateWindow.ShowInTaskbar = true;
+        }
+
+        _activeUpdateWindow = updateWindow;
+        updateWindow.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeUpdateWindow, updateWindow))
+                _activeUpdateWindow = null;
+        };
+
+        if (modal)
+        {
+            updateWindow.ShowDialog();
+        }
+        else
+        {
+            updateWindow.Show();
+            updateWindow.Activate();
+        }
+    }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         await _host.StartAsync();
 
-        // 1. 单实例检查
-        if (!ScreenManagement.Business.Services.SingleInstance.TryAcquire())
+        var args = Environment.GetCommandLineArgs();
+        bool isUpdatedRestart = args.Any(a => a.Equals("--updated", StringComparison.OrdinalIgnoreCase));
+        bool isAutostart = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+
+        // 1. 单实例检查（更新后重启时允许短暂等待旧进程释放互斥锁）
+        if (!await TryAcquireSingleInstanceAsync(waitForOldInstance: isUpdatedRestart))
         {
             ActivateExistingInstance();
             Shutdown();
@@ -88,6 +138,7 @@ public partial class App : System.Windows.Application
             window.WindowState = WindowState.Normal;
             window.Activate();
         };
+        trayService.CheckUpdateRequested += (s, e) => ShowUpdateWindow();
         trayService.ExitRequested += (s, e) => Shutdown();
 
         // 4. 创建主窗口并触发 HWND（EnsureHandle 不显示窗口）以便热键注册生效
@@ -95,11 +146,41 @@ public partial class App : System.Windows.Application
         MainWindow = mainWindow;
         new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
 
-        bool isAutostart = Environment.GetCommandLineArgs().Contains("--minimized");
-        if (!config.StartMinimized && !isAutostart)
+        if (isUpdatedRestart)
+        {
+            var updateService = GetRequiredService<IAppUpdateService>();
+            _ = Task.Run(() => updateService.CleanupStaleUpdateArtifacts());
+
+            mainWindow.Show();
+            mainWindow.WindowState = WindowState.Normal;
+            mainWindow.Activate();
+            trayService.ShowBalloon(
+                "更新完成",
+                $"Screen Management 已成功更新至 {updateService.GetCurrentVersionTag()}",
+                System.Windows.Forms.ToolTipIcon.Info);
+        }
+        else if (!config.StartMinimized && !isAutostart)
         {
             mainWindow.Show();
         }
+    }
+
+    private static async Task<bool> TryAcquireSingleInstanceAsync(bool waitForOldInstance)
+    {
+        if (ScreenManagement.Business.Services.SingleInstance.TryAcquire())
+            return true;
+
+        if (!waitForOldInstance)
+            return false;
+
+        for (int i = 0; i < 25; i++)
+        {
+            await Task.Delay(200);
+            if (ScreenManagement.Business.Services.SingleInstance.TryAcquire())
+                return true;
+        }
+
+        return false;
     }
 
     protected override void OnExit(ExitEventArgs e)

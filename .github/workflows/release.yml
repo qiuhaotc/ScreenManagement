@@ -2,15 +2,172 @@ name: Release
 
 on:
   push:
-    tags: [ 'v*' ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag in vMAJOR.MINOR.PATCH format (e.g. v0.6.0)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenmanagement-release
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  PROPS_FILE: Directory.Build.props
+  UI_PROJECT: src/ScreenManagement.UI/ScreenManagement.UI.csproj
+  TEST_PROJECT: src/ScreenManagement.Test/ScreenManagement.Test.csproj
+  PUBLISH_DIR: publish
 
 jobs:
-  release:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate release scripts and SemVer rules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($relPath in @('build/New-ReleasePlan.ps1', 'build/Publish-Release.ps1')) {
+            $scriptPath = Join-Path $env:GITHUB_WORKSPACE $relPath
+            $tokens = $null
+            $parseErrors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) {
+              throw "$relPath syntax error: " + ($parseErrors.Message -join [Environment]::NewLine)
+            }
+          }
+
+          $planScript = Join-Path $env:GITHUB_WORKSPACE 'build/New-ReleasePlan.ps1'
+          $patchPlan = & $planScript -BaseTag 'v0.5' -Commits @('fix: 修复托盘菜单状态刷新问题', 'docs: 更新 README 说明')
+          if ($patchPlan.NextTag -ne 'v0.5.1' -or $patchPlan.BumpLevel -ne 'patch' -or $patchPlan.FixCount -ne 1 -or $patchPlan.OtherCount -ne 1) {
+            throw "Expected v0.5.1 (patch, fix=1, other=1), got $($patchPlan.NextTag) ($($patchPlan.BumpLevel), fix=$($patchPlan.FixCount), other=$($patchPlan.OtherCount))"
+          }
+
+          $minorPlan = & $planScript -BaseTag 'v1.2.3' -Commits @('feat: add in-app update checker', 'fix: typo')
+          if ($minorPlan.NextTag -ne 'v1.3.0' -or $minorPlan.BumpLevel -ne 'minor') {
+            throw "Expected v1.3.0 (minor), got $($minorPlan.NextTag) ($($minorPlan.BumpLevel))"
+          }
+
+          $majorPlan = & $planScript -BaseTag 'v1.2.3' -Commits @('feat!: redesign configuration format')
+          if ($majorPlan.NextTag -ne 'v2.0.0' -or $majorPlan.BumpLevel -ne 'major') {
+            throw "Expected v2.0.0 (major), got $($majorPlan.NextTag) ($($majorPlan.BumpLevel))"
+          }
+
+          [xml]$props = Get-Content -LiteralPath $env:PROPS_FILE -Raw
+          if ($null -eq $props.SelectSingleNode('/Project/PropertyGroup/Version')) {
+            throw "Version property is missing in $env:PROPS_FILE."
+          }
+
+          [xml]$uiProject = Get-Content -LiteralPath $env:UI_PROJECT -Raw
+          if ($null -ne $uiProject.SelectSingleNode('/Project/PropertyGroup/Version')) {
+            throw "$env:UI_PROJECT must not hardcode <Version>; keep $env:PROPS_FILE as the single source of truth."
+          }
+
+  prepare:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      app_version: ${{ steps.resolve.outputs.app_version }}
+      source_commit: ${{ steps.resolve.outputs.source_commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve and verify release version
+        id: resolve
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseTag = if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            "$env:GITHUB_REF_NAME".Trim()
+          } else {
+            "$env:REQUESTED_RELEASE_TAG".Trim()
+          }
+
+          if ($releaseTag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
+            throw "Release tag '$releaseTag' must match semantic version format vMAJOR.MINOR.PATCH (e.g. v0.6.0)."
+          }
+          $appVersion = $Matches['Version']
+
+          # 校验 Directory.Build.props 中的 <Version> 与 tag 一致（防漏升版本）
+          [xml]$props = Get-Content -LiteralPath $env:PROPS_FILE -Raw
+          $propsVersion = $props.SelectSingleNode('/Project/PropertyGroup/Version')?.InnerText?.Trim()
+          if ($propsVersion -ne $appVersion) {
+            throw "Version in $env:PROPS_FILE ('$propsVersion') does not match release tag '$releaseTag' (expected '$appVersion'). Run ./build/Publish-Release.ps1 to bump version and tag together."
+          }
+
+          $headers = @{
+            Authorization          = "Bearer $env:GITHUB_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'User-Agent'           = 'ScreenManagement-release'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $repositoryApi = "https://api.github.com/repos/$env:GITHUB_REPOSITORY"
+
+          $existingReleaseStatus = 0
+          $null = Invoke-RestMethod -Uri "$repositoryApi/releases/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable existingReleaseStatus -TimeoutSec 60
+          if ($existingReleaseStatus -eq 200) {
+            throw "Release $releaseTag already exists; existing releases will not be overwritten."
+          }
+          if ($existingReleaseStatus -ne 404) {
+            throw "Release lookup failed with HTTP $existingReleaseStatus."
+          }
+
+          $sourceCommit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to resolve source commit.' }
+
+          $tagStatus = 0
+          $tagReference = Invoke-RestMethod -Uri "$repositoryApi/git/ref/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable tagStatus -TimeoutSec 60
+          if ($tagStatus -eq 200) {
+            $tagObject = $tagReference.object
+            while ($tagObject.type -eq 'tag') {
+              $annotatedTag = Invoke-RestMethod -Uri "$repositoryApi/git/tags/$($tagObject.sha)" -Headers $headers -TimeoutSec 60
+              $tagObject = $annotatedTag.object
+            }
+            if ($tagObject.type -ne 'commit' -or $tagObject.sha -ne $sourceCommit) {
+              throw 'The existing release tag points to another commit. Select that tag as the workflow ref.'
+            }
+          } elseif ($tagStatus -ne 404) {
+            throw "Tag lookup failed with HTTP $tagStatus."
+          }
+
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          "app_version=$appVersion" >> $env:GITHUB_OUTPUT
+          "source_commit=$sourceCommit" >> $env:GITHUB_OUTPUT
+          "Building $releaseTag (version=$appVersion, commit=$sourceCommit)." >> $env:GITHUB_STEP_SUMMARY
+
+  build-release:
+    needs: prepare
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_commit }}
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -21,38 +178,194 @@ jobs:
         run: dotnet restore ScreenManagement.slnx
 
       - name: Test
-        run: dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj --configuration Release --verbosity normal
+        run: dotnet test $env:TEST_PROJECT --configuration Release --no-restore --verbosity normal
 
       - name: Publish (self-contained)
+        shell: pwsh
         run: |
-          dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj `
+          $ErrorActionPreference = 'Stop'
+          dotnet publish $env:UI_PROJECT `
             --configuration Release `
             --runtime win-x64 `
             --self-contained true `
-            --output ./publish/win-x64-full `
+            --output "./$env:PUBLISH_DIR/win-x64-full" `
             -p:PublishSingleFile=true `
             -p:EnableCompressionInSingleFile=true `
+            -p:DistributionFlavor=full `
             -p:DebugType=none
+          if ($LASTEXITCODE -ne 0) { throw "Self-contained publish failed (exit $LASTEXITCODE)." }
 
       - name: Publish (framework-dependent)
+        shell: pwsh
         run: |
-          dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj `
+          $ErrorActionPreference = 'Stop'
+          dotnet publish $env:UI_PROJECT `
             --configuration Release `
             --runtime win-x64 `
             --self-contained false `
-            --output ./publish/win-x64 `
+            --output "./$env:PUBLISH_DIR/win-x64" `
             -p:PublishSingleFile=true `
+            -p:DistributionFlavor=framework-dependent `
             -p:DebugType=none
+          if ($LASTEXITCODE -ne 0) { throw "Framework-dependent publish failed (exit $LASTEXITCODE)." }
 
-      - name: Create archives
+      - name: Verify executables, package archives, and build release notes
+        id: package
+        shell: pwsh
         run: |
-          Compress-Archive -Path ./publish/win-x64-full/ScreenManagement.exe -DestinationPath ./publish/ScreenManagement-${{ github.ref_name }}-win-x64-full.zip
-          Compress-Archive -Path ./publish/win-x64/ScreenManagement.exe -DestinationPath ./publish/ScreenManagement-${{ github.ref_name }}-win-x64.zip
+          $ErrorActionPreference = 'Stop'
+          $fullExe = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64-full/ScreenManagement.exe"
+          $fddExe  = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64/ScreenManagement.exe"
 
-      - name: Create Release
+          foreach ($exePath in @($fullExe, $fddExe)) {
+            if (-not (Test-Path -LiteralPath $exePath)) {
+              throw "Published executable not found: $exePath"
+            }
+            $verInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath)
+            $productVersion = "$($verInfo.ProductVersion)".Trim()
+            if (-not $productVersion.StartsWith($env:APP_VERSION, [StringComparison]::Ordinal)) {
+              throw "Executable ProductVersion '$productVersion' in $exePath does not match expected version '$env:APP_VERSION'."
+            }
+          }
+
+          $fullZipName = "ScreenManagement-$env:RELEASE_TAG-win-x64-full.zip"
+          $fddZipName  = "ScreenManagement-$env:RELEASE_TAG-win-x64.zip"
+          $fullZipPath = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/$fullZipName"
+          $fddZipPath  = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/$fddZipName"
+
+          Compress-Archive -LiteralPath $fullExe -DestinationPath $fullZipPath -Force
+          Compress-Archive -LiteralPath $fddExe -DestinationPath $fddZipPath -Force
+
+          $fullSha256 = (Get-FileHash -LiteralPath $fullZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fddSha256  = (Get-FileHash -LiteralPath $fddZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fullSize   = (Get-Item -LiteralPath $fullZipPath).Length
+          $fddSize    = (Get-Item -LiteralPath $fddZipPath).Length
+
+          $metadataPath = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/release-metadata.json"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $metadataJson = [ordered]@{
+            releaseTag   = $env:RELEASE_TAG
+            version      = $env:APP_VERSION
+            sourceCommit = $env:SOURCE_COMMIT
+            assets       = [ordered]@{
+              full = [ordered]@{
+                fileName = $fullZipName
+                sha256   = $fullSha256
+                size     = $fullSize
+              }
+              'framework-dependent' = [ordered]@{
+                fileName = $fddZipName
+                sha256   = $fddSha256
+                size     = $fddSize
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          [IO.File]::WriteAllText($metadataPath, $metadataJson, $utf8NoBom)
+
+          # 优先读取 annotated tag 中附带的发布报告
+          $tagMessage = (& git tag -l --format='%(contents)' $env:RELEASE_TAG | Out-String).Trim()
+          $hasTagReport = -not [string]::IsNullOrWhiteSpace($tagMessage)
+          $bodyLines = [System.Collections.Generic.List[string]]::new()
+          if ($hasTagReport) {
+            $bodyLines.Add($tagMessage)
+            $bodyLines.Add('')
+            $bodyLines.Add('---')
+            $bodyLines.Add('')
+          }
+          $bodyLines.Add('### 构建信息')
+          $bodyLines.Add("- 版本: ``$env:RELEASE_TAG`` (Version: ``$env:APP_VERSION``)")
+          $bodyLines.Add("- 提交: ``$env:SOURCE_COMMIT``")
+          $bodyLines.Add("- 自包含版: ``$fullZipName`` (SHA-256: ``$fullSha256``)")
+          $bodyLines.Add("- 框架依赖版: ``$fddZipName`` (SHA-256: ``$fddSha256``)")
+          $bodyLines.Add('')
+          $bodyLines.Add("<!-- screenmanagement-run-id: $env:GITHUB_RUN_ID -->")
+
+          $notesPath = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/release-notes.md"
+          [IO.File]::WriteAllText($notesPath, ($bodyLines -join "`n"), $utf8NoBom)
+
+          "full_zip=$fullZipPath" >> $env:GITHUB_OUTPUT
+          "fdd_zip=$fddZipPath" >> $env:GITHUB_OUTPUT
+          "metadata=$metadataPath" >> $env:GITHUB_OUTPUT
+          "notes=$notesPath" >> $env:GITHUB_OUTPUT
+          "generate_notes=$(if ($hasTagReport) { 'false' } else { 'true' })" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenmanagement-release-${{ needs.prepare.outputs.release_tag }}
+          path: |
+            ${{ steps.package.outputs.full_zip }}
+            ${{ steps.package.outputs.fdd_zip }}
+            ${{ steps.package.outputs.metadata }}
+          if-no-files-found: error
+
+      - name: Upload release files to a draft
+        id: draft
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          target_commitish: ${{ needs.prepare.outputs.source_commit }}
+          name: Screen Management ${{ needs.prepare.outputs.release_tag }}
+          draft: true
+          prerelease: false
+          generate_release_notes: ${{ steps.package.outputs.generate_notes == 'true' }}
+          body_path: ${{ steps.package.outputs.notes }}
+          fail_on_unmatched_files: true
           files: |
-            ./publish/ScreenManagement-${{ github.ref_name }}-win-x64-full.zip
-            ./publish/ScreenManagement-${{ github.ref_name }}-win-x64.zip
-          generate_release_notes: true
+            ${{ steps.package.outputs.full_zip }}
+            ${{ steps.package.outputs.fdd_zip }}
+            ${{ steps.package.outputs.metadata }}
+
+      - name: Publish the completed release
+        shell: pwsh
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          FULL_ZIP: ${{ steps.package.outputs.full_zip }}
+          FDD_ZIP: ${{ steps.package.outputs.fdd_zip }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            Authorization          = "Bearer $env:GITHUB_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'User-Agent'           = 'ScreenManagement-release'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $releaseUri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $release = Invoke-RestMethod -Uri $releaseUri -Headers $headers -TimeoutSec 60
+
+          $expectedAssets = @(
+            [IO.Path]::GetFileName($env:FULL_ZIP),
+            [IO.Path]::GetFileName($env:FDD_ZIP),
+            'release-metadata.json'
+          )
+          foreach ($assetName in $expectedAssets) {
+            $assets = @($release.assets | Where-Object { $_.name -eq $assetName -and $_.state -eq 'uploaded' -and $_.size -gt 0 })
+            if ($assets.Count -ne 1) {
+              throw "Release asset is incomplete: $assetName"
+            }
+          }
+
+          $patchBody = @{ draft = $false; make_latest = 'true' } | ConvertTo-Json
+          $null = Invoke-RestMethod -Method Patch -Uri $releaseUri -Headers $headers -ContentType 'application/json' -Body $patchBody -TimeoutSec 60
+          "Published Screen Management $env:RELEASE_TAG." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Remove this run's failed draft
+        if: failure()
+        shell: pwsh
+        run: |
+          $headers = @{
+            Authorization          = "Bearer $env:GITHUB_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'User-Agent'           = 'ScreenManagement-release'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $repositoryApi = "https://api.github.com/repos/$env:GITHUB_REPOSITORY"
+          try {
+            $status = 0
+            $release = Invoke-RestMethod -Uri "$repositoryApi/releases/tags/$env:RELEASE_TAG" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec 60
+            if ($status -eq 200 -and $release.draft -and "$($release.body)".Contains("<!-- screenmanagement-run-id: $env:GITHUB_RUN_ID -->")) {
+              $null = Invoke-RestMethod -Method Delete -Uri "$repositoryApi/releases/$($release.id)" -Headers $headers -TimeoutSec 60
+            }
+          } catch {
+            Write-Warning 'Failed to clean up draft release. Please remove it manually before retrying.'
+          }

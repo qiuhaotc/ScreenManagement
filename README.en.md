@@ -20,6 +20,7 @@
 - 🔗 **Composite actions**: Execute multiple operations with one shortcut
 - 📌 **System tray**: Real-time status icon with context menu
 - 🚀 **Auto-start**: Start minimized to system tray
+- 🔄 **In-app update & auto-install**: Check for the latest GitHub Release from the tray menu or About window, automatically match your current package flavor (self-contained or framework-dependent), verify SHA-256 integrity, and perform in-place replacement via a background updater script
 
 ## 📋 Requirements
 
@@ -64,10 +65,10 @@ dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj
 dotnet publish src/ScreenManagement.UI/ScreenManagement.UI.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
 ```
 
-### CI/CD
+### CI/CD & Release
 
-- Pushes to `main` and pull requests targeting `main` run build and unit tests automatically.
-- Pushing a `v*` tag (for example, `v1.0` or `v0.0.1`) triggers test, publish, and GitHub Release creation automatically.
+- Pushes to `main` and pull requests targeting `main` run build, unit tests, and release script validation automatically.
+- Uses three-segment semantic versioning `vMAJOR.MINOR.PATCH` (with `Directory.Build.props` `<Version>` as the single source of truth). Running `./build/Publish-Release.ps1` computes the next version, updates `CHANGELOG.md`, and pushes an annotated tag to trigger `.github/workflows/release.yml`, which verifies version alignment, runs tests, publishes both single-file zips with `release-metadata.json`, and publishes the GitHub Release.
 
 ## 📄 License
 

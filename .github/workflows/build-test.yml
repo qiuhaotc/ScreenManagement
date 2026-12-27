@@ -26,6 +26,27 @@ jobs:
       - name: Test
         run: dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj --configuration Release --no-build --verbosity normal --collect:"XPlat Code Coverage"
 
+      - name: Validate release scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($relPath in @('build/New-ReleasePlan.ps1', 'build/Publish-Release.ps1')) {
+            $scriptPath = Join-Path $env:GITHUB_WORKSPACE $relPath
+            $tokens = $null
+            $parseErrors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) {
+              throw "$relPath syntax error: " + ($parseErrors.Message -join [Environment]::NewLine)
+            }
+          }
+          $planScript = Join-Path $env:GITHUB_WORKSPACE 'build/New-ReleasePlan.ps1'
+          $p1 = & $planScript -BaseTag 'v0.5' -Commits @('fix: 修复快捷键恢复状态')
+          if ($p1.NextTag -ne 'v0.5.1' -or $p1.BumpLevel -ne 'patch') { throw "Unexpected patch plan: $($p1.NextTag)" }
+          $p2 = & $planScript -BaseTag 'v0.5' -Commits @('feat: 新增检查更新功能')
+          if ($p2.NextTag -ne 'v0.6.0' -or $p2.BumpLevel -ne 'minor') { throw "Unexpected minor plan: $($p2.NextTag)" }
+          $p3 = & $planScript -BaseTag 'v0.5' -Commits @('feat!: 重大架构调整')
+          if ($p3.NextTag -ne 'v1.0.0' -or $p3.BumpLevel -ne 'major') { throw "Unexpected major plan: $($p3.NextTag)" }
+
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:

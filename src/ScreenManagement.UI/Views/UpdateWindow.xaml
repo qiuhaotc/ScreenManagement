@@ -1,0 +1,250 @@
+<Window x:Class="ScreenManagement.UI.Views.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:ScreenManagement.UI.ViewModels"
+        xmlns:conv="clr-namespace:ScreenManagement.UI.Converters"
+        mc:Ignorable="d"
+        Title="检查更新 - Screen Management"
+        Width="480" Height="420"
+        ResizeMode="NoResize"
+        Background="{StaticResource WindowBackgroundBrush}"
+        d:DataContext="{d:DesignInstance Type=vm:UpdateViewModel}">
+
+    <Window.Resources>
+        <conv:BoolToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
+
+    <Grid Margin="22">
+        <!-- 1. 检查中 -->
+        <Grid Visibility="{Binding IsChecking, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center" Width="360">
+                <TextBlock Text="🔄" FontSize="40" HorizontalAlignment="Center"/>
+                <TextBlock Text="正在检查更新" FontSize="18" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,12,0,6"/>
+                <TextBlock Text="{Binding StageText}" FontSize="12"
+                           Foreground="{StaticResource SecondaryTextBrush}"
+                           HorizontalAlignment="Center" Margin="0,0,0,18"/>
+                <ProgressBar Height="6" IsIndeterminate="True"
+                             Foreground="{StaticResource AccentBrush}"
+                             Background="{StaticResource TagBackgroundBrush}"
+                             BorderThickness="0"/>
+            </StackPanel>
+
+            <Button Grid.Row="1" Content="取消" Width="88" Height="32"
+                    HorizontalAlignment="Right"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Command="{Binding CancelOperationCommand}"/>
+        </Grid>
+
+        <!-- 2. 已是最新 -->
+        <Grid Visibility="{Binding IsUpToDate, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="✅" FontSize="44" HorizontalAlignment="Center"/>
+                <TextBlock Text="当前已是最新版本" FontSize="18" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,14,0,8"/>
+                <TextBlock HorizontalAlignment="Center" FontSize="13"
+                           Foreground="{StaticResource SecondaryTextBrush}">
+                    <Run Text="当前版本："/>
+                    <Run Text="{Binding CurrentVersionTag}" FontWeight="SemiBold"
+                         Foreground="{StaticResource PrimaryTextBrush}"/>
+                </TextBlock>
+                <Border Background="{StaticResource TagBackgroundBrush}"
+                        CornerRadius="4" Padding="10,4" Margin="0,10,0,0"
+                        HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding DistributionDisplayName}" FontSize="11"
+                               Foreground="{StaticResource SecondaryTextBrush}"/>
+                </Border>
+            </StackPanel>
+
+            <Button Grid.Row="1" Content="关闭" Width="88" Height="32"
+                    HorizontalAlignment="Right"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding CloseCommand}"/>
+        </Grid>
+
+        <!-- 3. 发现新版本 -->
+        <Grid Visibility="{Binding IsUpdateAvailable, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- 版本信息卡片 -->
+            <Border Grid.Row="0" Background="{StaticResource CardBackgroundBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16,12" Margin="0,0,0,12">
+                <StackPanel>
+                    <DockPanel>
+                        <TextBlock Text="发现新版本" FontSize="16" FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Border DockPanel.Dock="Right" Background="#E6F2FB"
+                                CornerRadius="4" Padding="8,3" HorizontalAlignment="Right">
+                            <TextBlock FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AccentBrush}">
+                                <Run Text="{Binding CurrentVersionTag}"/>
+                                <Run Text=" → "/>
+                                <Run Text="{Binding LatestVersionTag}"/>
+                            </TextBlock>
+                        </Border>
+                    </DockPanel>
+
+                    <WrapPanel Margin="0,8,0,0">
+                        <TextBlock FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,14,0">
+                            <Run Text="版本类型："/>
+                            <Run Text="{Binding DistributionDisplayName}"/>
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,14,0">
+                            <Run Text="大小："/>
+                            <Run Text="{Binding AssetSizeText}"/>
+                        </TextBlock>
+                        <TextBlock FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Visibility="{Binding PublishedDateText, Converter={StaticResource BoolToVis}}">
+                            <Run Text="发布于："/>
+                            <Run Text="{Binding PublishedDateText}"/>
+                        </TextBlock>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 更新说明 -->
+            <Border Grid.Row="1" Background="{StaticResource CardBackgroundBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="12" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="更新内容" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                    <TextBox Grid.Row="1"
+                             Text="{Binding ReleaseNotesText, Mode=OneWay}"
+                             IsReadOnly="True"
+                             TextWrapping="Wrap"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="12"
+                             Foreground="{StaticResource PrimaryTextBrush}"/>
+                </Grid>
+            </Border>
+
+            <!-- 底部操作栏 -->
+            <DockPanel Grid.Row="2">
+                <Button DockPanel.Dock="Left" Content="在浏览器打开"
+                        Style="{StaticResource LinkButtonStyle}"
+                        VerticalAlignment="Center"
+                        Command="{Binding OpenReleasePageCommand}"/>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="暂不更新" Height="32" MinWidth="84" Margin="0,0,8,0"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding CloseCommand}"/>
+                    <Button Content="立即下载并安装" Height="32" MinWidth="124"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            IsEnabled="{Binding CanDownloadAndInstall}"
+                            Command="{Binding DownloadAndInstallCommand}"/>
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+
+        <!-- 4. 下载中 / 启动安装中 -->
+        <Grid Visibility="{Binding IsBusyProgress, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" VerticalAlignment="Center" Margin="16,0">
+                <TextBlock Text="⬇" FontSize="38" HorizontalAlignment="Center"/>
+                <TextBlock HorizontalAlignment="Center" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,4">
+                    <Run Text="正在更新至 "/>
+                    <Run Text="{Binding LatestVersionTag}"/>
+                </TextBlock>
+                <TextBlock Text="{Binding StageText}" FontSize="12"
+                           Foreground="{StaticResource SecondaryTextBrush}"
+                           HorizontalAlignment="Center" Margin="0,0,0,18"/>
+                <ProgressBar Height="8"
+                             Minimum="0" Maximum="100"
+                             Value="{Binding ProgressPercentage}"
+                             IsIndeterminate="{Binding IsProgressIndeterminate}"
+                             Foreground="{StaticResource AccentBrush}"
+                             Background="{StaticResource TagBackgroundBrush}"
+                             BorderThickness="0"/>
+                <TextBlock Text="{Binding ProgressDetailText}" FontSize="12"
+                           Foreground="{StaticResource SecondaryTextBrush}"
+                           HorizontalAlignment="Center" Margin="0,10,0,0"/>
+            </StackPanel>
+
+            <Button Grid.Row="1" Content="取消下载" Width="96" Height="32"
+                    HorizontalAlignment="Right"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}"
+                    Command="{Binding CancelOperationCommand}"/>
+        </Grid>
+
+        <!-- 5. 失败 -->
+        <Grid Visibility="{Binding IsError, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" VerticalAlignment="Center" Margin="12,0">
+                <TextBlock Text="⚠" FontSize="40" HorizontalAlignment="Center" Foreground="#D13438"/>
+                <TextBlock Text="更新未完成" FontSize="18" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,10,0,10"/>
+
+                <Border Background="{StaticResource CardBackgroundBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"
+                                   FontSize="12" Foreground="{StaticResource PrimaryTextBrush}"/>
+
+                        <StackPanel Margin="0,10,0,0"
+                                    Visibility="{Binding HasPreservedZip, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="已下载的安装包保留在：" FontSize="11"
+                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                            <TextBlock Text="{Binding PreservedZipPath}" TextWrapping="Wrap"
+                                       FontSize="11" Foreground="{StaticResource PrimaryTextBrush}"
+                                       Margin="0,2,0,6"/>
+                            <Button Content="在文件夹中定位安装包" HorizontalAlignment="Left"
+                                    Style="{StaticResource LinkButtonStyle}"
+                                    Command="{Binding OpenPreservedZipFolderCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <DockPanel Grid.Row="1">
+                <Button DockPanel.Dock="Left" Content="在浏览器打开发布页"
+                        Style="{StaticResource LinkButtonStyle}"
+                        VerticalAlignment="Center"
+                        Command="{Binding OpenReleasePageCommand}"/>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="关闭" Height="32" MinWidth="76" Margin="0,0,8,0"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding CloseCommand}"/>
+                    <Button Content="重试" Height="32" MinWidth="84"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding RetryCommand}"/>
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

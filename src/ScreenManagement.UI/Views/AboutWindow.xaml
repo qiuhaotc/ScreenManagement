@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:ScreenManagement.UI.ViewModels"
         mc:Ignorable="d"
-        Title="关于 Screen Management" Height="360" Width="420"
+        Title="关于 Screen Management" Height="380" Width="440"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{StaticResource WindowBackgroundBrush}"
@@ -62,10 +62,14 @@
                    Foreground="{StaticResource SecondaryTextBrush}"
                    Text="{Binding Copyright}" Margin="0,12,0,0"/>
 
-        <!-- 关闭按钮 -->
-        <Button Grid.Row="6" Content="关闭" Width="80" Height="32"
-                HorizontalAlignment="Center"
-                Style="{StaticResource PrimaryButtonStyle}"
-                Click="CloseButton_Click"/>
+        <!-- 底部按钮 -->
+        <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Center">
+            <Button Content="检查更新" MinWidth="96" Height="32" Margin="0,0,10,0"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Click="CheckUpdateButton_Click"/>
+            <Button Content="关闭" Width="80" Height="32"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Click="CloseButton_Click"/>
+        </StackPanel>
     </Grid>
 </Window>

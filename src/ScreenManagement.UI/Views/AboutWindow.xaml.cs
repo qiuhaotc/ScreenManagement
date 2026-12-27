@@ -31,5 +31,13 @@ public partial class AboutWindow : Window
         }
     }
 
+    private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (System.Windows.Application.Current is App app)
+        {
+            app.ShowUpdateWindow(this, modal: true);
+        }
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 }

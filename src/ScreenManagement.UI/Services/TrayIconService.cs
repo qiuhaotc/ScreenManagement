@@ -27,6 +27,7 @@ public class TrayIconService : IDisposable
     private readonly ICompositeActionService _compositeActionService;
 
     public event EventHandler? ShowWindowRequested;
+    public event EventHandler? CheckUpdateRequested;
     public event EventHandler? ExitRequested;
 
     public TrayIconService(
@@ -148,16 +149,28 @@ public class TrayIconService : IDisposable
         openItem.Click += (s, e) => ShowWindowRequested?.Invoke(this, EventArgs.Empty);
         menu.Items.Add(openItem);
 
+        // ── 检查更新 ──
+        var updateItem = new System.Windows.Forms.ToolStripMenuItem("检查更新");
+        updateItem.Click += (s, e) => CheckUpdateRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(updateItem);
+
         // ── 关于 ──
         var aboutItem = new System.Windows.Forms.ToolStripMenuItem("关于");
         aboutItem.Click += (s, e) =>
         {
             var app = (App)System.Windows.Application.Current;
             var vm = app.GetRequiredService<AboutViewModel>();
-            var aboutWindow = new Views.AboutWindow(vm)
+            var mainWin = System.Windows.Application.Current.MainWindow;
+            var aboutWindow = new Views.AboutWindow(vm);
+            if (mainWin is { IsVisible: true })
             {
-                Owner = System.Windows.Application.Current.MainWindow
-            };
+                aboutWindow.Owner = mainWin;
+                aboutWindow.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else
+            {
+                aboutWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
             aboutWindow.ShowDialog();
         };
         menu.Items.Add(aboutItem);
