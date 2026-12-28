@@ -11,6 +11,7 @@ public class ConfigService : IConfigService
     private readonly ILogger<ConfigService> _logger;
     private readonly string _configDir;
     private readonly string _configFile;
+    private readonly SemaphoreSlim _ioLock = new(1, 1);
 
     /// <inheritdoc />
     public event EventHandler<AppConfig>? ConfigChanged;
@@ -36,13 +37,14 @@ public class ConfigService : IConfigService
     /// <inheritdoc />
     public async Task<AppConfig> LoadAsync()
     {
+        await _ioLock.WaitAsync();
         try
         {
             if (!File.Exists(_configFile))
             {
                 _logger.LogInformation("Config file not found, creating default config at {Path}", _configFile);
                 var defaultConfig = AppConfig.CreateDefault();
-                await SaveAsync(defaultConfig);
+                await WriteFileUnsafeAsync(defaultConfig);
                 return defaultConfig;
             }
 
@@ -55,6 +57,7 @@ public class ConfigService : IConfigService
                 return AppConfig.CreateDefault();
             }
 
+            config.EnsureDefaults();
             _logger.LogInformation("Config loaded from {Path}", _configFile);
             return config;
         }
@@ -63,26 +66,42 @@ public class ConfigService : IConfigService
             _logger.LogError(ex, "Failed to load config, using default");
             return AppConfig.CreateDefault();
         }
+        finally
+        {
+            _ioLock.Release();
+        }
     }
 
     /// <inheritdoc />
     public async Task SaveAsync(AppConfig config)
     {
+        config.EnsureDefaults();
+
+        await _ioLock.WaitAsync();
         try
         {
-            if (!Directory.Exists(_configDir))
-                Directory.CreateDirectory(_configDir);
-
-            var json = JsonSerializer.Serialize(config, JsonOptions);
-            await File.WriteAllTextAsync(_configFile, json);
-
+            await WriteFileUnsafeAsync(config);
             _logger.LogInformation("Config saved to {Path}", _configFile);
-            ConfigChanged?.Invoke(this, config);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to save config to {Path}", _configFile);
             throw;
         }
+        finally
+        {
+            _ioLock.Release();
+        }
+
+        ConfigChanged?.Invoke(this, config);
+    }
+
+    private async Task WriteFileUnsafeAsync(AppConfig config)
+    {
+        if (!Directory.Exists(_configDir))
+            Directory.CreateDirectory(_configDir);
+
+        var json = JsonSerializer.Serialize(config, JsonOptions);
+        await File.WriteAllTextAsync(_configFile, json);
     }
 }

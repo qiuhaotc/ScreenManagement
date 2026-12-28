@@ -13,7 +13,7 @@ namespace ScreenManagement.UI.ViewModels;
 public partial class MainViewModel : ObservableObject
 {
     [ObservableProperty] private DisplayMode _currentMode;
-    [ObservableProperty] private ObservableCollection<DisplayInfo> _displays = new();
+    [ObservableProperty] private ObservableCollection<DisplayCardViewModel> _displays = new();
     [ObservableProperty] private string _statusMessage = string.Empty;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _autoStartEnabled;
@@ -24,6 +24,8 @@ public partial class MainViewModel : ObservableObject
     private readonly IConfigService _configService;
     private readonly IHotkeyService _hotkeyService;
     private readonly IAutostartService _autostartService;
+    private readonly IBrightnessService _brightnessService;
+    private readonly IBrightnessSchedulerService _brightnessScheduler;
 
     public MainViewModel(
         IDisplayService displayService,
@@ -31,7 +33,9 @@ public partial class MainViewModel : ObservableObject
         IMonitorEnumerationService monitorService,
         IConfigService configService,
         IHotkeyService hotkeyService,
-        IAutostartService autostartService)
+        IAutostartService autostartService,
+        IBrightnessService brightnessService,
+        IBrightnessSchedulerService brightnessScheduler)
     {
         _displayService = displayService;
         _hdrService = hdrService;
@@ -39,8 +43,12 @@ public partial class MainViewModel : ObservableObject
         _configService = configService;
         _hotkeyService = hotkeyService;
         _autostartService = autostartService;
+        _brightnessService = brightnessService;
+        _brightnessScheduler = brightnessScheduler;
 
         _displayService.DisplayModeChanged += OnDisplayModeChanged;
+        _brightnessService.BrightnessChanged += OnBrightnessChanged;
+        _brightnessScheduler.BrightnessStateChanged += OnBrightnessStateChanged;
 
         // 从注册表读取开机自启状态
         _autoStartEnabled = _autostartService.IsAutostartEnabled();
@@ -94,8 +102,9 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ToggleHdrAsync(DisplayInfo? display)
+    private async Task ToggleHdrAsync(DisplayCardViewModel? card)
     {
+        var display = card?.Display;
         if (display == null || !display.SupportsHdr)
             return;
 
@@ -120,13 +129,38 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var displays = await _monitorService.GetDisplaysAsync();
-            Displays = new ObservableCollection<DisplayInfo>(displays);
+            var config = await _configService.LoadAsync();
+            var curveOptions = BuildCurveOptions(config);
+
+            foreach (var old in Displays)
+                old.Dispose();
+
+            Displays = new ObservableCollection<DisplayCardViewModel>(
+                displays.Select(d => new DisplayCardViewModel(
+                    d,
+                    curveOptions,
+                    _brightnessScheduler,
+                    msg => System.Windows.Application.Current?.Dispatcher.Invoke(() => StatusMessage = msg))));
+
             CurrentMode = _displayService.GetCurrentMode();
         }
         catch
         {
             // 容错：显示空列表
-            Displays = new ObservableCollection<DisplayInfo>();
+            Displays = new ObservableCollection<DisplayCardViewModel>();
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenBrightnessCurvesAsync()
+    {
+        var app = (App)System.Windows.Application.Current;
+        var window = app.GetRequiredService<BrightnessCurveWindow>();
+        window.Owner = System.Windows.Application.Current.MainWindow;
+        if (window.ShowDialog() == true)
+        {
+            await SyncCurveOptionsAndStateAsync();
+            StatusMessage = "已保存并应用亮度曲线设置";
         }
     }
 
@@ -156,11 +190,72 @@ public partial class MainViewModel : ObservableObject
 
     private void OnDisplayModeChanged(object? sender, DisplayMode mode)
     {
-        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        System.Windows.Application.Current?.Dispatcher.Invoke(() =>
         {
             CurrentMode = mode;
             StatusMessage = $"已切换到: {GetModeDisplayName(mode)}";
         });
+    }
+
+    private void OnBrightnessChanged(object? sender, (string DeviceId, int Brightness) e)
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            var card = Displays.FirstOrDefault(d =>
+                string.Equals(d.DeviceId, e.DeviceId, StringComparison.OrdinalIgnoreCase));
+            card?.UpdateBrightnessFromBackend(e.Brightness);
+        });
+    }
+
+    private void OnBrightnessStateChanged(object? sender, EventArgs e)
+    {
+        _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(async () =>
+        {
+            await SyncCurveOptionsAndStateAsync();
+        });
+    }
+
+    private async Task SyncCurveOptionsAndStateAsync()
+    {
+        try
+        {
+            var config = await _configService.LoadAsync();
+            var curveOptions = BuildCurveOptions(config);
+
+            foreach (var card in Displays)
+            {
+                string? curveId = _brightnessScheduler.GetEffectiveCurveId(card.DeviceId);
+                string? curveName = !string.IsNullOrWhiteSpace(curveId)
+                    ? config.GetBrightnessCurveOrDefault(curveId).Name
+                    : null;
+                card.UpdateCurveStateFromBackend(curveId, curveName, curveOptions);
+
+                var cap = _brightnessService.GetCapability(card.DeviceId);
+                if (cap.IsSupported && cap.CurrentBrightness.HasValue)
+                {
+                    card.UpdateBrightnessFromBackend(cap.CurrentBrightness.Value);
+                }
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private static List<CurveOptionItem> BuildCurveOptions(AppConfig config)
+    {
+        var list = new List<CurveOptionItem>
+        {
+            new() { Id = CurveOptionItem.ManualOptionId, Name = "手动（无曲线）" }
+        };
+
+        foreach (var curve in config.BrightnessCurves)
+        {
+            list.Add(new CurveOptionItem { Id = curve.Id, Name = curve.Name });
+        }
+
+        return list;
     }
 
     public static string GetModeDisplayName(DisplayMode mode) => mode switch

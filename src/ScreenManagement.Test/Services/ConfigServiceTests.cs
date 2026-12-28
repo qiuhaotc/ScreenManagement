@@ -67,4 +67,51 @@ public class ConfigServiceTests
         await act.Should().NotThrowAsync();
         File.Exists(_service.ConfigFilePath).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task SaveAndLoad_PreservesBrightnessCurvesRuntimeAndCapabilityCache()
+    {
+        var original = AppConfig.CreateDefault();
+        original.BrightnessUpdateIntervalMinutes = 20;
+        original.BrightnessCurves.Add(new BrightnessCurve
+        {
+            Id = "custom-night",
+            Name = "夜间护眼",
+            IsBuiltIn = false,
+            Points =
+            [
+                new BrightnessCurvePoint { MinutesOfDay = 0, Brightness = 15 },
+                new BrightnessCurvePoint { MinutesOfDay = 720, Brightness = 65 }
+            ]
+        });
+        original.BrightnessRuntime.AllDisplaysCurveId = "custom-night";
+        original.BrightnessRuntime.DisplayAssignments[@"\\?\DISPLAY#DEL1234#1"] = new DisplayBrightnessAssignment
+        {
+            Mode = DisplayBrightnessAssignmentMode.Manual
+        };
+        original.BrightnessCapabilityCache[@"\\?\DISPLAY#DEL1234#1"] = true;
+        original.HotkeyBindings.Add(new HotkeyBinding
+        {
+            ActionType = HotkeyActionType.SetBrightness,
+            BrightnessMode = BrightnessMode.Curve,
+            BrightnessCurveId = "custom-night",
+            ApplyToAllDisplays = false,
+            TargetDisplayIds = [@"\\?\DISPLAY#DEL1234#1"],
+            Modifiers = ModifierKeys.Control | ModifierKeys.Alt,
+            Key = 0x74
+        });
+
+        await _service.SaveAsync(original);
+        var loaded = await _service.LoadAsync();
+
+        loaded.BrightnessUpdateIntervalMinutes.Should().Be(20);
+        loaded.BrightnessCurves.Should().Contain(c => c.Id == "custom-night" && c.Name == "夜间护眼");
+        loaded.BrightnessRuntime.AllDisplaysCurveId.Should().Be("custom-night");
+        loaded.BrightnessRuntime.DisplayAssignments.Should().ContainKey(@"\\?\DISPLAY#DEL1234#1");
+        loaded.BrightnessCapabilityCache.Should().Contain(@"\\?\DISPLAY#DEL1234#1", true);
+        loaded.HotkeyBindings.Should().ContainSingle(b =>
+            b.ActionType == HotkeyActionType.SetBrightness &&
+            b.BrightnessMode == BrightnessMode.Curve &&
+            b.BrightnessCurveId == "custom-night");
+    }
 }

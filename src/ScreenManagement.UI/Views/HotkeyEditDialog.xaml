@@ -6,8 +6,8 @@
         xmlns:vm="clr-namespace:ScreenManagement.UI.ViewModels"
         xmlns:converters="clr-namespace:ScreenManagement.UI.Converters"
         mc:Ignorable="d"
-        Title="{Binding Title}" Width="420"
-        SizeToContent="Height" MinHeight="380" MaxHeight="700"
+        Title="{Binding Title}" Width="540"
+        SizeToContent="Height" MinHeight="400" MaxHeight="760"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{StaticResource WindowBackgroundBrush}"
@@ -32,6 +32,7 @@
             <ComboBox SelectedIndex="{Binding ActionTypeIndex}" Height="32" Margin="0,0,0,14">
                 <ComboBoxItem Content="切换显示模式"/>
                 <ComboBoxItem Content="切换 HDR"/>
+                <ComboBoxItem Content="设置亮度（固定值 / 亮度曲线）"/>
                 <ComboBoxItem Content="组合动作（多项同时执行）"/>
             </ComboBox>
 
@@ -64,77 +65,244 @@
                 </ComboBox>
             </StackPanel>
 
+            <!-- ── 设置亮度：模式（曲线/固定值）+ 多显示器选择 ── -->
+            <Border Visibility="{Binding IsSetBrightness, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource CardBackgroundBrush}"
+                    CornerRadius="6" Padding="12" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="亮度模式" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox SelectedIndex="{Binding BrightnessModeIndex}" Height="30" Margin="0,0,0,10">
+                        <ComboBoxItem Content="☀  亮度曲线（24 小时自动节律）"/>
+                        <ComboBoxItem Content="🎚  固定亮度值"/>
+                    </ComboBox>
+
+                    <!-- 曲线选择 + 快捷管理入口 -->
+                    <StackPanel Visibility="{Binding IsBrightnessCurveMode, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,0,10">
+                        <TextBlock Text="选择亮度曲线" FontSize="12" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0" Height="30"
+                                      ItemsSource="{Binding AvailableCurves}"
+                                      DisplayMemberPath="Name"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding BrightnessCurveId}"/>
+                            <Button Grid.Column="1" Content="管理/编辑曲线..." Height="30" Margin="8,0,0,0"
+                                    Padding="10,4" FontSize="12"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding ManageBrightnessCurvesCommand}"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 固定亮度滑块 -->
+                    <StackPanel Visibility="{Binding IsBrightnessFixedMode, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,0,10">
+                        <TextBlock Text="目标亮度值" FontSize="12" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="48"/>
+                            </Grid.ColumnDefinitions>
+                            <Slider Grid.Column="0" Minimum="0" Maximum="100"
+                                    IsSnapToTickEnabled="True" TickFrequency="1"
+                                    Value="{Binding TargetBrightness, Mode=TwoWay}"
+                                    VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Run Text="{Binding TargetBrightness, Mode=OneWay}"/>
+                                <Run Text="%"/>
+                            </TextBlock>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- 目标显示器（动态全部 或 多选） -->
+                    <TextBlock Text="目标显示器（支持多选共用同一配置；不支持亮度的显示器不可选）"
+                               FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                    <CheckBox Content="全部支持亮度的显示器（动态生效，含新接入的显示器）"
+                              IsChecked="{Binding ApplyToAllDisplays}"
+                              FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                    <Border Visibility="{Binding ShowSpecificDisplays, Converter={StaticResource BoolToVis}}"
+                            Background="{StaticResource ItemBackgroundBrush}"
+                            CornerRadius="5" Padding="8,6">
+                        <ItemsControl ItemsSource="{Binding SelectableDisplays}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:SelectableDisplayItem}">
+                                    <Grid Margin="0,3" ToolTip="{Binding TooltipText}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0"
+                                                  Content="{Binding DisplayName}"
+                                                  IsChecked="{Binding IsSelected}"
+                                                  IsEnabled="{Binding SupportsBrightness}"
+                                                  FontSize="12.5" VerticalAlignment="Center"/>
+                                        <Border Grid.Column="1" CornerRadius="4" Padding="6,1" Margin="8,0,0,0"
+                                                Background="{StaticResource TagBackgroundBrush}"
+                                                Visibility="{Binding HasStatusBadge, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding StatusBadge}" FontSize="10.5"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </StackPanel>
+            </Border>
+
             <!-- ── 组合动作：子动作列表 ── -->
             <StackPanel Visibility="{Binding IsCompositeAction, Converter={StaticResource BoolToVis}}"
                         Margin="0,0,0,14">
-                <TextBlock Text="子动作列表" FontSize="12" Margin="0,0,0,6"/>
+                <TextBlock Text="子动作列表（可添加多项显示模式、HDR、亮度子动作按顺序执行）"
+                           FontSize="12" Margin="0,0,0,6"/>
                 <Border Background="{StaticResource CardBackgroundBrush}"
                         CornerRadius="6" Padding="8"
-                        MinHeight="56" MaxHeight="240">
+                        MinHeight="56" MaxHeight="290">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding SubActions}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:SubActionViewModel}">
-                                    <Border Margin="0,3" Padding="8,6"
+                                    <Border Margin="0,4" Padding="10,8"
                                             Background="{StaticResource ItemBackgroundBrush}"
-                                            CornerRadius="4">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="118"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="28"/>
-                                            </Grid.ColumnDefinitions>
+                                            CornerRadius="5">
+                                        <StackPanel>
+                                            <!-- 第一行：子动作类型 + 简短参数 + 删除按钮 -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="122"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="28"/>
+                                                </Grid.ColumnDefinitions>
 
-                                            <!-- 子动作类型 -->
-                                            <ComboBox Grid.Column="0"
-                                                      SelectedIndex="{Binding ActionTypeIndex}"
-                                                      Height="28" Margin="0,0,6,0" FontSize="12">
-                                                <ComboBoxItem Content="切换显示模式"/>
-                                                <ComboBoxItem Content="切换 HDR"/>
-                                            </ComboBox>
-
-                                            <!-- 目标（根据类型切换） -->
-                                            <Grid Grid.Column="1" Margin="0,0,4,0">
-                                                <!-- 切换显示模式 -->
-                                                <ComboBox SelectedIndex="{Binding TargetModeIndex}"
-                                                          Height="28" FontSize="12"
-                                                          Visibility="{Binding IsSetDisplayMode, Converter={StaticResource BoolToVis}}">
-                                                    <ComboBoxItem Content="仅电脑屏幕"/>
-                                                    <ComboBoxItem Content="复制"/>
-                                                    <ComboBoxItem Content="扩展"/>
-                                                    <ComboBoxItem Content="仅第二屏幕"/>
+                                                <ComboBox Grid.Column="0"
+                                                          SelectedIndex="{Binding ActionTypeIndex}"
+                                                          Height="28" Margin="0,0,6,0" FontSize="12">
+                                                    <ComboBoxItem Content="切换显示模式"/>
+                                                    <ComboBoxItem Content="切换 HDR"/>
+                                                    <ComboBoxItem Content="设置亮度"/>
                                                 </ComboBox>
 
-                                                <!-- 切换 HDR -->
-                                                <StackPanel Orientation="Horizontal"
-                                                            Visibility="{Binding IsToggleHdr, Converter={StaticResource BoolToVis}}">
-                                                    <ComboBox Height="28" FontSize="12"
-                                                              MinWidth="0"
-                                                              ItemsSource="{Binding DataContext.AvailableDisplays,
-                                                                  RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              DisplayMemberPath="DisplayName"
-                                                              SelectedValuePath="DeviceId"
-                                                              SelectedValue="{Binding TargetDisplayId}"
-                                                              HorizontalAlignment="Stretch"/>
-                                                    <ComboBox Height="28" FontSize="12"
-                                                              SelectedIndex="{Binding HdrModeIndex}"
-                                                              Width="58" Margin="4,0,0,0">
-                                                        <ComboBoxItem Content="切换"/>
-                                                        <ComboBoxItem Content="开"/>
-                                                        <ComboBoxItem Content="关"/>
+                                                <Grid Grid.Column="1" Margin="0,0,4,0">
+                                                    <!-- 切换显示模式 -->
+                                                    <ComboBox SelectedIndex="{Binding TargetModeIndex}"
+                                                              Height="28" FontSize="12"
+                                                              Visibility="{Binding IsSetDisplayMode, Converter={StaticResource BoolToVis}}">
+                                                        <ComboBoxItem Content="仅电脑屏幕"/>
+                                                        <ComboBoxItem Content="复制"/>
+                                                        <ComboBoxItem Content="扩展"/>
+                                                        <ComboBoxItem Content="仅第二屏幕"/>
                                                     </ComboBox>
-                                                </StackPanel>
+
+                                                    <!-- 切换 HDR -->
+                                                    <Grid Visibility="{Binding IsToggleHdr, Converter={StaticResource BoolToVis}}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="62"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0" Height="28" FontSize="12"
+                                                                  ItemsSource="{Binding DataContext.AvailableDisplays,
+                                                                      RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  DisplayMemberPath="DisplayName"
+                                                                  SelectedValuePath="DeviceId"
+                                                                  SelectedValue="{Binding TargetDisplayId}"/>
+                                                        <ComboBox Grid.Column="1" Height="28" FontSize="12"
+                                                                  SelectedIndex="{Binding HdrModeIndex}"
+                                                                  Margin="4,0,0,0">
+                                                            <ComboBoxItem Content="切换"/>
+                                                            <ComboBoxItem Content="开"/>
+                                                            <ComboBoxItem Content="关"/>
+                                                        </ComboBox>
+                                                    </Grid>
+
+                                                    <!-- 设置亮度：模式切换 -->
+                                                    <ComboBox SelectedIndex="{Binding BrightnessModeIndex}"
+                                                              Height="28" FontSize="12"
+                                                              Visibility="{Binding IsSetBrightness, Converter={StaticResource BoolToVis}}">
+                                                        <ComboBoxItem Content="☀ 亮度曲线"/>
+                                                        <ComboBoxItem Content="🎚 固定亮度"/>
+                                                    </ComboBox>
+                                                </Grid>
+
+                                                <!-- 删除按钮 -->
+                                                <Button Grid.Column="2"
+                                                        Content="✕" Width="28" Height="28"
+                                                        FontSize="11"
+                                                        Style="{StaticResource IconButtonStyle}"
+                                                        Command="{Binding DataContext.RemoveSubActionCommand,
+                                                            RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"/>
                                             </Grid>
 
-                                            <!-- 删除按钮 -->
-                                            <Button Grid.Column="2"
-                                                    Content="✕" Width="28" Height="28"
-                                                    FontSize="11"
-                                                    Style="{StaticResource IconButtonStyle}"
-                                                    Command="{Binding DataContext.RemoveSubActionCommand,
-                                                        RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}"/>
-                                        </Grid>
+                                            <!-- 亮度子动作详细配置行 -->
+                                            <StackPanel Visibility="{Binding IsSetBrightness, Converter={StaticResource BoolToVis}}"
+                                                        Margin="0,8,0,0">
+                                                <!-- 曲线选择 -->
+                                                <Grid Visibility="{Binding IsBrightnessCurveMode, Converter={StaticResource BoolToVis}}"
+                                                      Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <ComboBox Grid.Column="0" Height="26" FontSize="12"
+                                                              ItemsSource="{Binding AvailableCurves}"
+                                                              DisplayMemberPath="Name"
+                                                              SelectedValuePath="Id"
+                                                              SelectedValue="{Binding BrightnessCurveId}"/>
+                                                    <Button Grid.Column="1" Content="管理曲线..." Height="26"
+                                                            Padding="8,2" FontSize="11" Margin="6,0,0,0"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            Command="{Binding DataContext.ManageBrightnessCurvesCommand,
+                                                                RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                                </Grid>
+
+                                                <!-- 固定亮度滑块 -->
+                                                <Grid Visibility="{Binding IsBrightnessFixedMode, Converter={StaticResource BoolToVis}}"
+                                                      Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="48"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Slider Grid.Column="0" Minimum="0" Maximum="100"
+                                                            IsSnapToTickEnabled="True" TickFrequency="1"
+                                                            Value="{Binding TargetBrightness, Mode=TwoWay}"
+                                                            VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <Run Text="{Binding TargetBrightness, Mode=OneWay}"/>
+                                                        <Run Text="%"/>
+                                                    </TextBlock>
+                                                </Grid>
+
+                                                <!-- 目标显示器多选 -->
+                                                <CheckBox Content="全部支持亮度的显示器（动态）"
+                                                          IsChecked="{Binding ApplyToAllDisplays}"
+                                                          FontSize="12" Margin="0,0,0,4"/>
+                                                <ItemsControl ItemsSource="{Binding SelectableDisplays}"
+                                                              Visibility="{Binding ShowSpecificDisplays, Converter={StaticResource BoolToVis}}"
+                                                              Margin="16,2,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="{x:Type vm:SelectableDisplayItem}">
+                                                            <StackPanel Orientation="Horizontal" Margin="0,2"
+                                                                        ToolTip="{Binding TooltipText}">
+                                                                <CheckBox Content="{Binding DisplayName}"
+                                                                          IsChecked="{Binding IsSelected}"
+                                                                          IsEnabled="{Binding SupportsBrightness}"
+                                                                          FontSize="11.5"/>
+                                                                <TextBlock Text="{Binding StatusBadge}" FontSize="10.5"
+                                                                           Foreground="{StaticResource SecondaryTextBrush}"
+                                                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                                                           Visibility="{Binding HasStatusBadge, Converter={StaticResource BoolToVis}}"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>

@@ -2,13 +2,25 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag in vMAJOR.MINOR.PATCH format (e.g. v0.6.0)'
-        required: true
+        description: 'Release tag in vMAJOR.MINOR.PATCH format (e.g. v0.6.0); leave empty to auto-bump from main'
+        required: false
+      bump:
+        description: 'Version bump override when auto-bumping (ignored if version is specified)'
+        required: false
+        type: choice
+        default: 'auto'
+        options:
+          - auto
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: read
@@ -62,6 +74,16 @@ jobs:
             throw "Expected v2.0.0 (major), got $($majorPlan.NextTag) ($($majorPlan.BumpLevel))"
           }
 
+          $docsOnlyPlan = & $planScript -BaseTag 'v1.2.3' -Commits @('docs: 更新 README') -ChangedFiles @('README.md', 'README.en.md', 'AGENTS.md', '.agents/skills/release-publish/SKILL.md', 'docs/design-decisions.md', '.github/workflows/build-test.yml')
+          if ($docsOnlyPlan.HasFunctionalChanges) {
+            throw 'Expected HasFunctionalChanges=false for docs/rules/skills/CI-only changes.'
+          }
+
+          $codePlan = & $planScript -BaseTag 'v1.2.3' -Commits @('feat: 新增功能') -ChangedFiles @('README.md', 'src/ScreenManagement.UI/MainWindow.xaml')
+          if (-not $codePlan.HasFunctionalChanges) {
+            throw 'Expected HasFunctionalChanges=true when src/ files changed.'
+          }
+
           [xml]$props = Get-Content -LiteralPath $env:PROPS_FILE -Raw
           if ($null -eq $props.SelectSingleNode('/Project/PropertyGroup/Version')) {
             throw "Version property is missing in $env:PROPS_FILE."
@@ -76,13 +98,22 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      auto_bump: ${{ steps.resolve.outputs.auto_bump }}
+      bump_override: ${{ steps.resolve.outputs.bump_override }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       app_version: ${{ steps.resolve.outputs.app_version }}
       source_commit: ${{ steps.resolve.outputs.source_commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Resolve and verify release version
         id: resolve
@@ -90,24 +121,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REQUESTED_RELEASE_TAG: ${{ inputs.version }}
+          REQUESTED_BUMP: ${{ inputs.bump }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $releaseTag = if ($env:GITHUB_EVENT_NAME -eq 'push') {
-            "$env:GITHUB_REF_NAME".Trim()
-          } else {
-            "$env:REQUESTED_RELEASE_TAG".Trim()
-          }
 
-          if ($releaseTag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
-            throw "Release tag '$releaseTag' must match semantic version format vMAJOR.MINOR.PATCH (e.g. v0.6.0)."
-          }
-          $appVersion = $Matches['Version']
-
-          # 校验 Directory.Build.props 中的 <Version> 与 tag 一致（防漏升版本）
-          [xml]$props = Get-Content -LiteralPath $env:PROPS_FILE -Raw
-          $propsVersion = $props.SelectSingleNode('/Project/PropertyGroup/Version')?.InnerText?.Trim()
-          if ($propsVersion -ne $appVersion) {
-            throw "Version in $env:PROPS_FILE ('$propsVersion') does not match release tag '$releaseTag' (expected '$appVersion'). Run ./build/Publish-Release.ps1 to bump version and tag together."
+          function Write-SkipOutput {
+            param([string]$Reason)
+            'should_release=false' >> $env:GITHUB_OUTPUT
+            'auto_bump=false' >> $env:GITHUB_OUTPUT
+            'bump_override=' >> $env:GITHUB_OUTPUT
+            'release_tag=' >> $env:GITHUB_OUTPUT
+            'app_version=' >> $env:GITHUB_OUTPUT
+            'source_commit=' >> $env:GITHUB_OUTPUT
+            Write-Output $Reason
+            $Reason >> $env:GITHUB_STEP_SUMMARY
           }
 
           $headers = @{
@@ -118,6 +145,168 @@ jobs:
           }
           $repositoryApi = "https://api.github.com/repos/$env:GITHUB_REPOSITORY"
 
+          $isTagPush = ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag')
+          $hasExplicitVersion = -not [string]::IsNullOrWhiteSpace($env:REQUESTED_RELEASE_TAG)
+          $isExplicitTagMode = ($isTagPush -or ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $hasExplicitVersion))
+
+          if ($isExplicitTagMode) {
+            $releaseTag = if ($isTagPush) {
+              "$env:GITHUB_REF_NAME".Trim()
+            } else {
+              "$env:REQUESTED_RELEASE_TAG".Trim()
+            }
+
+            if ($releaseTag -notmatch '^v(?<Version>\d+\.\d+\.\d+)$') {
+              throw "Release tag '$releaseTag' must match semantic version format vMAJOR.MINOR.PATCH (e.g. v0.6.0)."
+            }
+            $appVersion = $Matches['Version']
+
+            # 校验 Directory.Build.props 中的 <Version> 与 tag 一致（防漏升版本）
+            [xml]$props = Get-Content -LiteralPath $env:PROPS_FILE -Raw
+            $propsVersion = $props.SelectSingleNode('/Project/PropertyGroup/Version')?.InnerText?.Trim()
+            if ($propsVersion -ne $appVersion) {
+              throw "Version in $env:PROPS_FILE ('$propsVersion') does not match release tag '$releaseTag' (expected '$appVersion'). Run ./build/Publish-Release.ps1 to bump version and tag together."
+            }
+
+            $existingReleaseStatus = 0
+            $null = Invoke-RestMethod -Uri "$repositoryApi/releases/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable existingReleaseStatus -TimeoutSec 60
+            if ($existingReleaseStatus -eq 200) {
+              throw "Release $releaseTag already exists; existing releases will not be overwritten."
+            }
+            if ($existingReleaseStatus -ne 404) {
+              throw "Release lookup failed with HTTP $existingReleaseStatus."
+            }
+
+            $sourceCommit = (git rev-parse HEAD | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) { throw 'Failed to resolve source commit.' }
+
+            $tagStatus = 0
+            $tagReference = Invoke-RestMethod -Uri "$repositoryApi/git/ref/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable tagStatus -TimeoutSec 60
+            if ($tagStatus -eq 200) {
+              $tagObject = $tagReference.object
+              while ($tagObject.type -eq 'tag') {
+                $annotatedTag = Invoke-RestMethod -Uri "$repositoryApi/git/tags/$($tagObject.sha)" -Headers $headers -TimeoutSec 60
+                $tagObject = $annotatedTag.object
+              }
+              if ($tagObject.type -ne 'commit' -or $tagObject.sha -ne $sourceCommit) {
+                throw 'The existing release tag points to another commit. Select that tag as the workflow ref.'
+              }
+            } elseif ($tagStatus -ne 404) {
+              throw "Tag lookup failed with HTTP $tagStatus."
+            }
+
+            'should_release=true' >> $env:GITHUB_OUTPUT
+            'auto_bump=false' >> $env:GITHUB_OUTPUT
+            'bump_override=' >> $env:GITHUB_OUTPUT
+            "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+            "app_version=$appVersion" >> $env:GITHUB_OUTPUT
+            "source_commit=$sourceCommit" >> $env:GITHUB_OUTPUT
+            "Building $releaseTag (version=$appVersion, commit=$sourceCommit, mode=tag)." >> $env:GITHUB_STEP_SUMMARY
+            return
+          }
+
+          # 自动发版模式（PR 合并到 main / 直接推送到 main / 无版本号手动触发）
+          $null = git fetch origin main --tags
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch origin/main and tags.' }
+          $null = git checkout -B main origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to checkout origin/main.' }
+
+          $sourceCommit = (git rev-parse HEAD | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceCommit)) {
+            throw 'Failed to resolve source commit on main.'
+          }
+
+          # 若 HEAD 已经是发版提交或已带有三段式 SemVer tag，说明由本地 Publish-Release.ps1 或上一次流水线处理，跳过重复发版
+          $headSubject = (git log -1 --pretty=%s | Out-String).Trim()
+          $headSemVerTags = @(git tag --points-at HEAD | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+          if ($headSubject -match '^chore\(release\):\s*(publish|prepare)\s+v\d+\.\d+\.\d+\b' -or $headSemVerTags.Count -gt 0) {
+            Write-SkipOutput "Skipped auto-release on main: HEAD ($sourceCommit) is already a release commit or tagged ($($headSemVerTags -join ', '))."
+            return
+          }
+
+          # 查询关联的已合并 PR，读取可选标签（skip-release / release:major|minor|patch）与标题
+          $prLabels = @()
+          $prTitles = @()
+          $prNumbers = @()
+          $prStatus = 0
+          $associatedPrs = Invoke-RestMethod -Uri "$repositoryApi/commits/$sourceCommit/pulls" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable prStatus -TimeoutSec 60
+          if ($prStatus -eq 200 -and $null -ne $associatedPrs) {
+            $mergedPrs = @($associatedPrs | Where-Object { -not [string]::IsNullOrWhiteSpace($_.merged_at) -and $_.base.ref -eq 'main' })
+            foreach ($pr in $mergedPrs) {
+              $prNumbers += "#$($pr.number)"
+              if (-not [string]::IsNullOrWhiteSpace($pr.title)) {
+                $prTitles += "$($pr.title)".Trim()
+              }
+              if ($null -ne $pr.labels) {
+                foreach ($lbl in $pr.labels) {
+                  if (-not [string]::IsNullOrWhiteSpace($lbl.name)) {
+                    $prLabels += "$($lbl.name)".Trim().ToLowerInvariant()
+                  }
+                }
+              }
+            }
+          }
+
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and ($prLabels -contains 'skip-release')) {
+            Write-SkipOutput "Skipped auto-release on main: merged PR ($($prNumbers -join ', ')) has 'skip-release' label."
+            return
+          }
+
+          $bumpOverride = ''
+          $requestedBump = "$env:REQUESTED_BUMP".Trim().ToLowerInvariant()
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $requestedBump -in @('major', 'minor', 'patch')) {
+            $bumpOverride = $requestedBump
+          } elseif ($prLabels -contains 'release:major') {
+            $bumpOverride = 'major'
+          } elseif ($prLabels -contains 'release:minor') {
+            $bumpOverride = 'minor'
+          } elseif ($prLabels -contains 'release:patch') {
+            $bumpOverride = 'patch'
+          }
+          $hasExplicitReleaseOverride = -not [string]::IsNullOrWhiteSpace($bumpOverride)
+
+          $planScript = Join-Path $env:GITHUB_WORKSPACE 'build/New-ReleasePlan.ps1'
+          $planParams = @{ RepositoryRoot = $env:GITHUB_WORKSPACE }
+          if ($hasExplicitReleaseOverride) {
+            $planParams['BumpOverride'] = $bumpOverride
+          }
+          $plan = & $planScript @planParams
+
+          # 若使用 Merge Commit 且提交信息未带 feat:，但合并的 PR 标题明确以 feat: 开头，则自动归为 minor
+          if (-not $hasExplicitReleaseOverride -and $plan.BumpLevel -eq 'patch') {
+            $hasFeatPrTitle = (@($prTitles | Where-Object { $_ -match '(?i)^feat(\([^)]+\))?:' }).Count -gt 0)
+            if ($hasFeatPrTitle) {
+              $bumpOverride = 'minor'
+              $planParams['BumpOverride'] = 'minor'
+              $plan = & $planScript @planParams
+            }
+          }
+
+          if ($plan.CommitCount -eq 0) {
+            Write-SkipOutput "Skipped auto-release on main: no new commits since '$($plan.PreviousTag)'."
+            return
+          }
+
+          # 检查上一次 tag 对应的 GitHub Release 是否存在（对应 AGENTS.md 条件 2：上次发布失败需重新发版）
+          $lastReleaseFailed = $false
+          if (-not [string]::IsNullOrWhiteSpace($plan.PreviousTag)) {
+            $prevReleaseStatus = 0
+            $null = Invoke-RestMethod -Uri "$repositoryApi/releases/tags/$($plan.PreviousTag)" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable prevReleaseStatus -TimeoutSec 60
+            if ($prevReleaseStatus -eq 404) {
+              $lastReleaseFailed = $true
+            } elseif ($prevReleaseStatus -ne 200) {
+              throw "Previous release lookup for '$($plan.PreviousTag)' failed with HTTP $prevReleaseStatus."
+            }
+          }
+
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and -not $hasExplicitReleaseOverride -and -not $plan.HasFunctionalChanges -and -not $lastReleaseFailed) {
+            Write-SkipOutput "Skipped auto-release on main: only non-functional/doc/rules/CI files changed since '$($plan.PreviousTag)' and previous release succeeded."
+            return
+          }
+
+          $releaseTag = $plan.NextTag
+          $appVersion = $plan.NextVersion
+
           $existingReleaseStatus = 0
           $null = Invoke-RestMethod -Uri "$repositoryApi/releases/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable existingReleaseStatus -TimeoutSec 60
           if ($existingReleaseStatus -eq 200) {
@@ -127,37 +316,34 @@ jobs:
             throw "Release lookup failed with HTTP $existingReleaseStatus."
           }
 
-          $sourceCommit = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to resolve source commit.' }
-
           $tagStatus = 0
-          $tagReference = Invoke-RestMethod -Uri "$repositoryApi/git/ref/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable tagStatus -TimeoutSec 60
+          $null = Invoke-RestMethod -Uri "$repositoryApi/git/ref/tags/$releaseTag" -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable tagStatus -TimeoutSec 60
           if ($tagStatus -eq 200) {
-            $tagObject = $tagReference.object
-            while ($tagObject.type -eq 'tag') {
-              $annotatedTag = Invoke-RestMethod -Uri "$repositoryApi/git/tags/$($tagObject.sha)" -Headers $headers -TimeoutSec 60
-              $tagObject = $annotatedTag.object
-            }
-            if ($tagObject.type -ne 'commit' -or $tagObject.sha -ne $sourceCommit) {
-              throw 'The existing release tag points to another commit. Select that tag as the workflow ref.'
-            }
-          } elseif ($tagStatus -ne 404) {
+            throw "Tag $releaseTag already exists on remote; existing release tags will not be overwritten."
+          }
+          if ($tagStatus -ne 404) {
             throw "Tag lookup failed with HTTP $tagStatus."
           }
 
+          'should_release=true' >> $env:GITHUB_OUTPUT
+          'auto_bump=true' >> $env:GITHUB_OUTPUT
+          "bump_override=$bumpOverride" >> $env:GITHUB_OUTPUT
           "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
           "app_version=$appVersion" >> $env:GITHUB_OUTPUT
           "source_commit=$sourceCommit" >> $env:GITHUB_OUTPUT
-          "Building $releaseTag (version=$appVersion, commit=$sourceCommit)." >> $env:GITHUB_STEP_SUMMARY
+          "Auto-releasing $releaseTag (version=$appVersion, bump=$($plan.BumpLevel), commits=$($plan.CommitCount), pr=$($prNumbers -join ','), base_commit=$sourceCommit)." >> $env:GITHUB_STEP_SUMMARY
 
   build-release:
     needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
       contents: write
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      AUTO_BUMP: ${{ needs.prepare.outputs.auto_bump }}
+      BUMP_OVERRIDE: ${{ needs.prepare.outputs.bump_override }}
       RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
       APP_VERSION: ${{ needs.prepare.outputs.app_version }}
       SOURCE_COMMIT: ${{ needs.prepare.outputs.source_commit }}
@@ -179,6 +365,42 @@ jobs:
 
       - name: Test
         run: dotnet test $env:TEST_PROJECT --configuration Release --no-restore --verbosity normal
+
+      - name: Auto-bump version, changelog, and push tag
+        id: bump
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:AUTO_BUMP -ne 'true') {
+            "release_commit=$env:SOURCE_COMMIT" >> $env:GITHUB_OUTPUT
+            return
+          }
+
+          git config user.name 'github-actions[bot]'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure git user.name.' }
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure git user.email.' }
+
+          # 将通过测试的精确提交切到 main 分支，再执行统一发版脚本
+          git checkout -B main $env:SOURCE_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw "Failed to checkout local main at $env:SOURCE_COMMIT." }
+
+          $publishParams = @{
+            OverrideVersion = $env:RELEASE_TAG
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:BUMP_OVERRIDE)) {
+            $publishParams['BumpOverride'] = $env:BUMP_OVERRIDE
+          }
+
+          & ./build/Publish-Release.ps1 @publishParams
+
+          $releaseCommit = (git rev-parse HEAD | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($releaseCommit)) {
+            throw 'Failed to resolve post-bump release commit.'
+          }
+
+          "release_commit=$releaseCommit" >> $env:GITHUB_OUTPUT
+          "Auto-bumped $env:RELEASE_TAG (commit=$releaseCommit) and pushed branch + annotated tag." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish (self-contained)
         shell: pwsh
@@ -213,6 +435,8 @@ jobs:
       - name: Verify executables, package archives, and build release notes
         id: package
         shell: pwsh
+        env:
+          RELEASE_COMMIT: ${{ steps.bump.outputs.release_commit }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fullPublishDir = Join-Path $env:GITHUB_WORKSPACE "$env:PUBLISH_DIR/win-x64-full"
@@ -257,7 +481,7 @@ jobs:
           $metadataJson = [ordered]@{
             releaseTag   = $env:RELEASE_TAG
             version      = $env:APP_VERSION
-            sourceCommit = $env:SOURCE_COMMIT
+            sourceCommit = $env:RELEASE_COMMIT
             assets       = [ordered]@{
               full = [ordered]@{
                 fileName = $fullZipName
@@ -285,7 +509,7 @@ jobs:
           }
           $bodyLines.Add('### 构建信息')
           $bodyLines.Add("- 版本: ``$env:RELEASE_TAG`` (Version: ``$env:APP_VERSION``)")
-          $bodyLines.Add("- 提交: ``$env:SOURCE_COMMIT``")
+          $bodyLines.Add("- 提交: ``$env:RELEASE_COMMIT``")
           $bodyLines.Add("- 自包含版: ``$fullZipName`` (SHA-256: ``$fullSha256``)")
           $bodyLines.Add("- 框架依赖版: ``$fddZipName`` (SHA-256: ``$fddSha256``)")
           $bodyLines.Add('')
@@ -315,7 +539,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.release_tag }}
-          target_commitish: ${{ needs.prepare.outputs.source_commit }}
+          target_commitish: ${{ steps.bump.outputs.release_commit }}
           name: Screen Management ${{ needs.prepare.outputs.release_tag }}
           draft: true
           prerelease: false

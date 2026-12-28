@@ -44,8 +44,11 @@ public static class NativeTypes
     public const uint DISPLAYCONFIG_DEVICE_INFO_SET_SUPPORT_VIRTUAL_RESOLUTION = 8;
     public const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9;
     public const uint DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE = 10;
+    public const uint DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11;
     public const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15;
     public const uint DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE = 16;
+    /// <summary>设置 HDR 模式下 SDR 内容白电平（参考 Monitorian / Windows 内部 CCD 接口）</summary>
+    public const uint DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL = 0xFFFFFFEE;
 
     // ──────────────────────────────────────────────
     // 高级颜色状态
@@ -73,15 +76,31 @@ public static class NativeTypes
     // 错误码
     // ──────────────────────────────────────────────
     public const int ERROR_SUCCESS = 0;
+    public const int ERROR_NOT_SUPPORTED = 50;
     public const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
     public const int ERROR_HOTKEY_NOT_REGISTERED = 1419;
+
+    // DDC/CI 错误码（winerror.h）
+    public const uint ERROR_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA = 0xC0262582;
+    public const uint ERROR_GRAPHICS_DDCCI_VCP_NOT_SUPPORTED = 0xC0262584;
+    public const uint ERROR_GRAPHICS_DDCCI_INVALID_DATA = 0xC0262585;
+    public const uint ERROR_GRAPHICS_DDCCI_INVALID_MESSAGE_COMMAND = 0xC0262589;
+    public const uint ERROR_GRAPHICS_DDCCI_INVALID_MESSAGE_LENGTH = 0xC026258A;
+    public const uint ERROR_GRAPHICS_DDCCI_INVALID_MESSAGE_CHECKSUM = 0xC026258B;
+    public const uint ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS = 0xC026258D;
+
+    // EnumDisplayDevices Flags
+    public const uint EDD_GET_DEVICE_INTERFACE_NAME = 0x00000001;
+    public const uint DISPLAY_DEVICE_ACTIVE = 0x00000001;
 
     // ──────────────────────────────────────────────
     // 输出技术类型（用于判断内置/外接显示器）
     // ──────────────────────────────────────────────
     public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL = 0x80000000;
     public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED = 0x80000004;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED_WIN = 11; // wingdi.h eDP
     public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED = 0x8000000A;
+    public const uint DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED_WIN = 13; // wingdi.h UDI embedded
 
     // 无效的模式索引
     public const uint DISPLAYCONFIG_PATH_MODE_IDX_INVALID = 0xFFFFFFFF;
@@ -282,6 +301,77 @@ public struct DISPLAYCONFIG_SET_HDR_STATE
     public uint value;
 
     public readonly bool EnableHdr => (value & 0x01) != 0;
+}
+
+/// <summary>CCD 源设备名称（获取如 \\.\DISPLAY1 的 GDI 设备名）</summary>
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+public struct DISPLAYCONFIG_SOURCE_DEVICE_NAME
+{
+    public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+    public string viewGdiDeviceName;
+}
+
+/// <summary>查询 HDR 模式下的 SDR 内容白电平（倍数为 80 nits × 1000）</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 4)]
+public struct DISPLAYCONFIG_SDR_WHITE_LEVEL
+{
+    public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    public uint SDRWhiteLevel;
+}
+
+/// <summary>设置 HDR 模式下的 SDR 内容白电平（参考 Monitorian）</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 4)]
+public struct DISPLAYCONFIG_SET_SDR_WHITE_LEVEL
+{
+    public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+    public uint SDRWhiteLevel;
+    public byte flag;
+}
+
+/// <summary>dxva2.dll 物理显示器信息</summary>
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct PHYSICAL_MONITOR
+{
+    public IntPtr hPhysicalMonitor;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+    public string szPhysicalMonitorDescription;
+}
+
+/// <summary>dxva2.dll 显示器能力标志</summary>
+[Flags]
+public enum MC_CAPS : uint
+{
+    MC_CAPS_NONE = 0x00000000,
+    MC_CAPS_MONITOR_TECHNOLOGY_TYPE = 0x00000001,
+    MC_CAPS_BRIGHTNESS = 0x00000002,
+    MC_CAPS_CONTRAST = 0x00000004,
+    MC_CAPS_COLOR_TEMPERATURE = 0x00000008
+}
+
+/// <summary>dxva2.dll VCP 代码类型</summary>
+public enum MC_VCP_CODE_TYPE : uint
+{
+    MC_MOMENTARY = 0,
+    MC_SET_PARAMETER = 1
+}
+
+/// <summary>托管安全的物理显示器句柄，确保 DestroyPhysicalMonitor 可靠释放</summary>
+public sealed class SafePhysicalMonitorHandle : SafeHandle
+{
+    public SafePhysicalMonitorHandle(IntPtr handle) : base(IntPtr.Zero, ownsHandle: true)
+    {
+        this.handle = handle; // 注意：IntPtr.Zero 对物理显示器而言可能是有效句柄值，参考 Monitorian
+    }
+
+    public override bool IsInvalid => false;
+
+    protected override bool ReleaseHandle()
+    {
+        return NativeMethods.DestroyPhysicalMonitor(handle);
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]

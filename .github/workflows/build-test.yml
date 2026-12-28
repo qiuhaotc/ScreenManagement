@@ -46,6 +46,10 @@ jobs:
           if ($p2.NextTag -ne 'v0.6.0' -or $p2.BumpLevel -ne 'minor') { throw "Unexpected minor plan: $($p2.NextTag)" }
           $p3 = & $planScript -BaseTag 'v0.5' -Commits @('feat!: 重大架构调整')
           if ($p3.NextTag -ne 'v1.0.0' -or $p3.BumpLevel -ne 'major') { throw "Unexpected major plan: $($p3.NextTag)" }
+          $p4 = & $planScript -BaseTag 'v0.6.1' -Commits @('docs: 更新 README') -ChangedFiles @('README.md', 'AGENTS.md', '.agents/skills/release-publish/SKILL.md', '.github/workflows/build-test.yml')
+          if ($p4.HasFunctionalChanges) { throw 'Expected HasFunctionalChanges=false for non-functional changes.' }
+          $p5 = & $planScript -BaseTag 'v0.6.1' -Commits @('feat: 新增亮度曲线') -ChangedFiles @('README.md', 'src/ScreenManagement.Business/Services/BrightnessService.cs')
+          if (-not $p5.HasFunctionalChanges) { throw 'Expected HasFunctionalChanges=true for src/ changes.' }
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4

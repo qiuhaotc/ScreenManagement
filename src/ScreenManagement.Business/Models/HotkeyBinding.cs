@@ -22,6 +22,22 @@ public class HotkeyBinding
     /// <summary>HDR 目标状态（null=切换当前状态）</summary>
     public bool? HdrTargetState { get; set; }
 
+    /// <summary>亮度配置模式（SetBrightness 时使用：固定值或曲线）</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public BrightnessMode? BrightnessMode { get; set; }
+
+    /// <summary>目标固定亮度百分比 0–100（SetBrightness 且 BrightnessMode == Fixed 时使用）</summary>
+    public int? TargetBrightness { get; set; }
+
+    /// <summary>目标亮度曲线 ID（SetBrightness 且 BrightnessMode == Curve 时使用）</summary>
+    public string? BrightnessCurveId { get; set; }
+
+    /// <summary>多目标显示器 ID 列表（SetBrightness 且 ApplyToAllDisplays == false 时使用）</summary>
+    public List<string>? TargetDisplayIds { get; set; }
+
+    /// <summary>是否动态应用于全部支持亮度的显示器（SetBrightness 时使用）</summary>
+    public bool ApplyToAllDisplays { get; set; }
+
     /// <summary>修饰键（ModifierKeys 位标志）</summary>
     public ModifierKeys Modifiers { get; set; }
 

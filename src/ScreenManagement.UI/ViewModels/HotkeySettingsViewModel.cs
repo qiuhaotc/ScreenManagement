@@ -22,6 +22,7 @@ public partial class HotkeySettingsViewModel : ObservableObject
     private readonly IHotkeyService _hotkeyService;
     private readonly IConfigService _configService;
     private readonly IMonitorEnumerationService _monitorService;
+    private List<BrightnessCurve> _cachedCurves = new();
 
     public HotkeySettingsViewModel(
         IHotkeyService hotkeyService,
@@ -36,16 +37,20 @@ public partial class HotkeySettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task AddBindingAsync()
     {
-        var editVm = new HotkeyEditViewModel(_monitorService);
+        var editVm = new HotkeyEditViewModel(_monitorService, _configService);
         var dialog = new HotkeyEditDialog
         {
             DataContext = editVm,
-            Owner = System.Windows.Application.Current.MainWindow
+            Owner = System.Windows.Application.Current.Windows
+                .OfType<HotkeySettingsWindow>()
+                .FirstOrDefault() ?? System.Windows.Application.Current.MainWindow
         };
 
         if (dialog.ShowDialog() == true)
         {
-            Bindings.Add(HotkeyBindingViewModel.FromModel(editVm.ToModel()));
+            var latestConfig = await _configService.LoadAsync();
+            _cachedCurves = latestConfig.BrightnessCurves;
+            Bindings.Add(HotkeyBindingViewModel.FromModel(editVm.ToModel(), _cachedCurves));
         }
     }
 
@@ -55,18 +60,22 @@ public partial class HotkeySettingsViewModel : ObservableObject
         if (binding == null) return;
 
         var model = binding.ToModel();
-        var editVm = new HotkeyEditViewModel(_monitorService, model);
+        var editVm = new HotkeyEditViewModel(_monitorService, _configService, model);
         var dialog = new HotkeyEditDialog
         {
             DataContext = editVm,
-            Owner = System.Windows.Application.Current.MainWindow
+            Owner = System.Windows.Application.Current.Windows
+                .OfType<HotkeySettingsWindow>()
+                .FirstOrDefault() ?? System.Windows.Application.Current.MainWindow
         };
 
         if (dialog.ShowDialog() == true)
         {
+            var latestConfig = await _configService.LoadAsync();
+            _cachedCurves = latestConfig.BrightnessCurves;
             var idx = Bindings.IndexOf(binding);
             if (idx >= 0)
-                Bindings[idx] = HotkeyBindingViewModel.FromModel(editVm.ToModel());
+                Bindings[idx] = HotkeyBindingViewModel.FromModel(editVm.ToModel(), _cachedCurves);
         }
     }
 
@@ -105,8 +114,9 @@ public partial class HotkeySettingsViewModel : ObservableObject
     private async Task LoadAsync()
     {
         var config = await _configService.LoadAsync();
+        _cachedCurves = config.BrightnessCurves;
         Bindings = new ObservableCollection<HotkeyBindingViewModel>(
-            config.HotkeyBindings.Select(HotkeyBindingViewModel.FromModel));
+            config.HotkeyBindings.Select(b => HotkeyBindingViewModel.FromModel(b, _cachedCurves)));
 
         EnableStateRestore = config.EnableStateRestore;
         ConflictStatus = "✅ 所有快捷键可用";

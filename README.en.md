@@ -1,6 +1,6 @@
 # Screen Management 🖥
 
-> A lightweight Windows display management utility for quick switching display modes and HDR states via global hotkeys and system tray.
+> A lightweight Windows display management utility for quick switching display modes, HDR states, and circadian screen brightness via global hotkeys and system tray.
 
 ## 📸 Screenshots
 
@@ -16,8 +16,14 @@
 
 - 🖥 **One-click display mode switching**: PC screen only / Duplicate / Extend / Second screen only
 - 🎨 **HDR management**: Toggle HDR on/off for HDR-capable displays
+- ☀ **Brightness control & 24-hour circadian brightness curves**:
+  - Three-tier hardware backend (**HDR SDR white level → WMI → DDC/CI**) for internal and external displays; unsupported monitors are disabled for selection and safely skipped during execution
+  - Built-in default circadian curve and reusable named curve presets with an interactive 24-hour drag-and-drop canvas and precise node editor (periodic monotone cubic interpolation)
+  - Configure fixed brightness or a shared brightness curve for one, multiple, or all brightness-capable monitors in hotkeys and composite actions, with full state-restore support
+  - Background clock-aligned scheduler (configurable 1–60 minutes, default 15 minutes) with wake-from-sleep, hot-plug/HDR channel resync, and persistence across restarts
+  - Real-time brightness sliders and quick curve selectors directly on main window display cards
 - ⌨ **Global hotkeys**: Customizable keyboard shortcuts
-- 🔗 **Composite actions**: Execute multiple operations with one shortcut
+- 🔗 **Composite actions**: Execute multiple operations with one shortcut (e.g., extend mode + HDR + brightness curve or fixed brightness)
 - 📌 **System tray**: Real-time status icon with context menu
 - 🚀 **Auto-start**: Start minimized to system tray
 - 🔄 **In-app update & auto-install**: Check for the latest GitHub Release from the tray menu or About window, automatically match your current package flavor (self-contained or framework-dependent), verify SHA-256 integrity, and perform in-place replacement via a background updater script

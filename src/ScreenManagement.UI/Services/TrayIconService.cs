@@ -19,6 +19,7 @@ public class TrayIconService : IDisposable
     // 缓存：避免 DropDownOpening 中的 async/await 竞态问题
     private List<ScreenManagement.Business.Models.DisplayInfo> _cachedDisplays = new();
     private List<ScreenManagement.Business.Models.HotkeyBinding> _cachedHotkeyBindings = new();
+    private List<ScreenManagement.Business.Models.BrightnessCurve> _cachedBrightnessCurves = new();
 
     private readonly IDisplayService _displayService;
     private readonly IHdrService _hdrService;
@@ -47,9 +48,10 @@ public class TrayIconService : IDisposable
     /// <summary>初始化托盘图标</summary>
     public void Initialize(ScreenManagement.Business.Models.AppConfig initialConfig)
     {
-        // 缓存初始快捷键绑定
+        // 缓存初始快捷键绑定与亮度曲线
         _cachedHotkeyBindings = initialConfig.HotkeyBindings
             ?.Where(b => b.IsEnabled).ToList() ?? new();
+        _cachedBrightnessCurves = initialConfig.BrightnessCurves?.ToList() ?? new();
 
         _notifyIcon = new System.Windows.Forms.NotifyIcon
         {
@@ -70,11 +72,12 @@ public class TrayIconService : IDisposable
             _cachedDisplays = displays.ToList();
         };
 
-        // 配置保存时更新快捷键缓存
+        // 配置保存时更新快捷键与曲线缓存
         _configService.ConfigChanged += (s, config) =>
         {
             _cachedHotkeyBindings = config.HotkeyBindings
                 ?.Where(b => b.IsEnabled).ToList() ?? new();
+            _cachedBrightnessCurves = config.BrightnessCurves?.ToList() ?? new();
         };
     }
 
@@ -128,7 +131,7 @@ public class TrayIconService : IDisposable
 
             foreach (var binding in _cachedHotkeyBindings)
             {
-                var desc = HotkeyBindingViewModel.GetActionDescription(binding);
+                var desc = HotkeyBindingViewModel.GetActionDescription(binding, _cachedBrightnessCurves);
                 var hotkey = HotkeyBindingViewModel.FormatHotkey(binding.Modifiers, binding.Key);
                 var item = new System.Windows.Forms.ToolStripMenuItem($"{desc}   [{hotkey}]")
                 { Tag = binding };

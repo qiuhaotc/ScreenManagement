@@ -3,6 +3,7 @@ param(
     [string]$RepositoryRoot = '',
     [string]$BaseTag = '',
     [string[]]$Commits = $null,
+    [string[]]$ChangedFiles = $null,
     [ValidateSet('', 'major', 'minor', 'patch')]
     [string]$BumpOverride = '',
     [string]$OverrideVersion = '',
@@ -167,6 +168,54 @@ function Get-CommitEntriesFromGit
     return @($entries)
 }
 
+function Get-ChangedFilesFromGit
+{
+    param([string]$SinceTag)
+
+    $raw = if ([string]::IsNullOrWhiteSpace($SinceTag))
+    {
+        Invoke-GitUtf8 -Arguments @('ls-files')
+    }
+    else
+    {
+        Invoke-GitUtf8 -Arguments @('diff', '--name-only', "$SinceTag..HEAD")
+    }
+
+    if ([string]::IsNullOrWhiteSpace($raw))
+    {
+        return @()
+    }
+
+    return @($raw -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
+
+function Test-IsNonFunctionalPath
+{
+    param([string]$RelativePath)
+
+    $normalized = (($RelativePath -replace '\\', '/').Trim()) -replace '^(?:\./)+', ''
+    if ([string]::IsNullOrWhiteSpace($normalized))
+    {
+        return $true
+    }
+
+    # 文档、仓库规则、Agent Skills、CI/构建辅助脚本与 Git 元数据均不改变应用程序二进制行为
+    return (
+        $normalized -match '(?i)^README(\.[^/]+)?\.md$' -or
+        $normalized -match '(?i)^CHANGELOG\.md$' -or
+        $normalized -match '(?i)^AGENTS\.md$' -or
+        $normalized -match '(?i)^LICENSE(\.[^/]+)?$' -or
+        $normalized -match '^需求\.md$' -or
+        $normalized -match '^实现方案\.md$' -or
+        $normalized -match '(?i)^docs/' -or
+        $normalized -match '(?i)^\.agents/' -or
+        $normalized -match '(?i)^\.github/' -or
+        $normalized -match '(?i)^build/' -or
+        $normalized -match '(?i)^\.git(ignore|attributes)$' -or
+        $normalized -match '(?i)^\.editorconfig$'
+    )
+}
+
 function Classify-Commit
 {
     param([object]$Entry)
@@ -229,8 +278,10 @@ elseif ($null -eq $Commits)
     $baseParsed = Get-HighestSemVerTag
 }
 
-# 2. 收集提交列表
+# 2. 收集提交列表与变更文件
 $commitEntries = @()
+$changedFilesList = @()
+$hasExplicitChangedFiles = ($null -ne $ChangedFiles)
 if ($null -ne $Commits)
 {
     $list = [System.Collections.Generic.List[object]]::new()
@@ -247,11 +298,34 @@ if ($null -ne $Commits)
         $index++
     }
     $commitEntries = @($list)
+    if ($hasExplicitChangedFiles)
+    {
+        $changedFilesList = @($ChangedFiles | ForEach-Object { "$_".Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
 }
 else
 {
     $sinceTag = if ($null -ne $baseParsed) { $baseParsed.Tag } else { '' }
     $commitEntries = @(Get-CommitEntriesFromGit -SinceTag $sinceTag)
+    $changedFilesList = if ($hasExplicitChangedFiles)
+    {
+        @($ChangedFiles | ForEach-Object { "$_".Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    else
+    {
+        @(Get-ChangedFilesFromGit -SinceTag $sinceTag)
+    }
+}
+
+$functionalChangedFiles = @($changedFilesList | Where-Object { -not (Test-IsNonFunctionalPath -RelativePath $_) })
+$hasFunctionalChanges = if ($null -ne $Commits -and -not $hasExplicitChangedFiles)
+{
+    # 兼容仅传 -Commits 做语义化版本单测的旧调用方
+    $commitEntries.Count -gt 0
+}
+else
+{
+    $functionalChangedFiles.Count -gt 0
 }
 
 # 3. 分类提交并判定版本递增级别
@@ -391,17 +465,20 @@ if (-not [string]::IsNullOrWhiteSpace($OutputReportPath))
 }
 
 $result = [pscustomobject]@{
-    PreviousTag    = if ($null -ne $baseParsed) { $baseParsed.Tag } else { '' }
-    NextTag        = $nextTag
-    NextVersion    = $nextVersion
-    BumpLevel      = $bumpLevel
-    BumpReason     = $bumpReason
-    CommitCount    = $commitEntries.Count
-    BreakingCount  = $breakingList.Count
-    FeatureCount   = $featList.Count
-    FixCount       = $fixList.Count
-    OtherCount     = $otherList.Count
-    ReportMarkdown = $reportMarkdown
+    PreviousTag            = if ($null -ne $baseParsed) { $baseParsed.Tag } else { '' }
+    NextTag                = $nextTag
+    NextVersion            = $nextVersion
+    BumpLevel              = $bumpLevel
+    BumpReason             = $bumpReason
+    CommitCount            = $commitEntries.Count
+    BreakingCount          = $breakingList.Count
+    FeatureCount           = $featList.Count
+    FixCount               = $fixList.Count
+    OtherCount             = $otherList.Count
+    ChangedFiles           = $changedFilesList
+    FunctionalChangedFiles = $functionalChangedFiles
+    HasFunctionalChanges   = $hasFunctionalChanges
+    ReportMarkdown         = $reportMarkdown
 }
 
 if ($AsJson)
