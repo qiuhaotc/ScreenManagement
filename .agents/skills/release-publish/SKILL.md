@@ -1,21 +1,21 @@
 ---
 name: release-publish
-description: 在 ScreenManagement 包含功能/代码修改或上次发布失败后推送到远程时，强制根据本地提交自动计算三段式版本号（vMAJOR.MINOR.PATCH）、同步 Directory.Build.props 与程序版本、功能更新时同步更新 README（README.md/README.en.md）、生成发布报告并自动打 tag 推送以触发 GitHub Actions 发布流程（纯文档/规则改动且上次发布成功时无需打 tag；未推送的本地开发期间不要提前升版本）。USE FOR：在本仓库推送包含功能/代码改动的提交、上次发布失败后重新发版、打 tag、生成版本报告、准备发布提交；判断改动属于大/中/小版本。DO NOT USE FOR：只读版本历史查询、尚未准备推送/发版的本地开发修改、上次发布成功且仅修改文档/skills/规则的推送。
+description: 在 ScreenManagement 包含功能/代码修改或上次发布失败后通过 PR 合并到 main 或直接推送到 main 时，根据提交自动计算三段式版本号（vMAJOR.MINOR.PATCH）、同步 Directory.Build.props 与 CHANGELOG.md、功能更新时同步更新 README（README.md/README.en.md）、生成发布报告并自动打 annotated tag 触发 GitHub Actions 发布流程（功能分支推 PR 期间不提前升版本，合入 main 后自动或按需发版；纯文档/规则改动且上次发布成功时跳过发版）。USE FOR：在本仓库通过 PR 合并到 main 自动发版、直接推送 main 发版、上次发布失败后重新发版、打 tag、生成版本报告、判断改动属于大/中/小版本。DO NOT USE FOR：只读版本历史查询、尚未准备合入/推送的本地开发修改、上次发布成功且仅修改文档/skills/规则的变更。
 ---
 
 # ScreenManagement 版本发布与远程推送规则
 
 本项目采用**条件强制打 tag 发版**机制，版本号统一以 `Directory.Build.props` 的 `<Version>` 为单一来源，同步到 `ScreenManagement.exe` 文件版本、程序内「关于」与「检查更新」版本显示以及 Git annotated tag `vMAJOR.MINOR.PATCH`。
-推送 tag 后，`.github/workflows/release.yml` 会校验 tag 与 `Directory.Build.props` 版本一致、运行单元测试、构建自包含与框架依赖两个单文件 zip、生成 `release-metadata.json`（含 SHA-256）、读取 tag 内附带的发布报告并通过 Draft 校验后正式发布 GitHub Release。
+支持 **PR 合并到 `main` 自动发版** 与 **本地 `Publish-Release.ps1` 直接推送 `main` 发版** 两种路径，最终均由 `.github/workflows/release.yml` 校验版本一致、运行单元测试、构建自包含与框架依赖两个单文件 zip、生成 `release-metadata.json`（含 SHA-256）、读取 tag 内附带的发布报告并通过 Draft 校验后正式发布 GitHub Release。
 
 ## 何时触发升版本与打 tag
 
-- **仅在准备推送到远程时执行**：本地开发、连续修改、尚未要求推送到远程期间，**保持 `Directory.Build.props` 的 `<Version>` 不变，不要提前升版本，也不要手工打临时 tag**。
-- 一批改动包含多次本地提交时，推送到远程前按自上一个 tag 以来的**全部本地提交**一次性归类计算新版本，而不是每个小提交都发一版。
-- **满足以下任一条件时，推送到远程必须执行本技能并打 tag**（除非用户明确说明“只推送分支，不发版/不打 tag”）：
-  1. **功能/代码修改**：本次推送包含程序功能新增、交互/界面变更、缺陷修复、依赖或构建产物相关修改；
-  2. **上次发布失败**：最近一次 GitHub Actions 发布流程失败（例如最新 tag 对应的 Release 未成功发布），本次推送用于修复发布问题并重新触发发布。
-- **无需打 tag 的情况**：若上次发布已成功，且本次推送仅包含纯文档（`README*.md`、`需求.md`、`docs/` 等）、注释、agent skills（`.agents/`）或仓库规则（`AGENTS.md`）等非功能改动，直接推送分支即可，不需要升版本或打 tag。
+- **功能分支 / PR 开发阶段不要提前升版本**：本地开发、连续修改、推送功能分支（`feat/*`、`fix/*` 等）并提交 PR 期间，**保持 `Directory.Build.props` 的 `<Version>` 不变，不要提前升版本，也不要手工打临时 tag**。
+- 一批改动包含多次提交时，在合入或推送到 `main` 时按自上一个 tag 以来的**全部提交**一次性归类计算新版本，而不是每个小提交都发一版。
+- **满足以下任一条件时，合入或推送到 `main` 必须触发发版并打 tag**（除非用户明确说明“只推送/合入，不发版/不打 tag”或 PR 带有 `skip-release` 标签）：
+  1. **功能/代码修改**：自上次成功发布以来包含程序功能新增、交互/界面变更、缺陷修复、依赖或构建产物相关修改（由 `build/New-ReleasePlan.ps1` 的 `HasFunctionalChanges` 自动判定）；
+  2. **上次发布失败**：最近一次 GitHub Actions 发布流程失败（例如最新 tag 对应的远程 Release 未成功发布），本次变更用于修复发布问题并重新触发发布。
+- **无需打 tag 的情况**：若上次发布已成功，且本次变更仅包含纯文档（`README*.md`、`需求.md`、`实现方案.md`、`docs/` 等）、注释、agent skills（`.agents/`）、仓库规则（`AGENTS.md`）或辅助 CI/构建脚本（`.github/`、`build/`）等非功能改动，不需要升版本或打 tag（`release.yml` 也会自动跳过）。
 
 ## 版本格式与档位
 
@@ -23,15 +23,37 @@ description: 在 ScreenManagement 包含功能/代码修改或上次发布失败
 
 | 改动类型 | 规则 | 示例 |
 |---|---|---|
-| **大更新**：破坏性变更、重大功能里程碑、架构重写（**须用户明确指示**） | 主版本号 +1，次、修订号归零 | `v0.6.3` → `v1.0.0` |
-| **功能更新**：新增功能、行为变化、界面增强（`feat:` / 新增 / 支持） | 次版本号 +1，修订号归零 | `v0.5.0` → `v0.6.0` |
-| **小 bug 修复与维护**：缺陷修复、发布流水线修复、重构（`fix:` / `refactor:` / `chore:`） | 修订号 +1 | `v0.5.0` → `v0.5.1` |
+| **大更新**：破坏性变更、重大功能里程碑、架构重写（**须用户明确指示**或 PR 添加 `release:major` 标签） | 主版本号 +1，次、修订号归零 | `v0.6.3` → `v1.0.0` |
+| **功能更新**：新增功能、行为变化、界面增强（`feat:` / 新增 / 支持，或 PR 添加 `release:minor` 标签） | 次版本号 +1，修订号归零 | `v0.5.0` → `v0.6.0` |
+| **小 bug 修复与维护**：缺陷修复、发布流水线修复、重构（`fix:` / `refactor:` / `chore:`，或 PR 添加 `release:patch` 标签） | 修订号 +1 | `v0.5.0` → `v0.5.1` |
 
 - 没有用户明确指示，**不得**擅自提升主版本号；不确定归入哪一档时先询问用户。
 - 触发发版时必须递增版本并打新 tag，绝不覆盖已有 tag。
 
-## 推送发布标准步骤
+## 路径 A：PR 合并到 `main` 自动发版（推荐用于 PR 流程）
 
+当开发工作在功能分支进行并通过 PR 合并到 `main` 时：
+
+1. **PR 提交与合并前检查**：
+   - 功能更新必同步 `README.md` 与 `README.en.md`；
+   - 保持 `Directory.Build.props` 中的 `<Version>` 不变，**不要**在功能分支上运行 `Publish-Release.ps1`；
+   - 提交信息或 PR 标题尽量使用 Conventional Commits 前缀（`feat:`、`fix:`、`refactor:`、`docs:` 等）；
+   - 如需覆盖自动版本判定，可为 PR 添加标签：
+     - `release:major` / `release:minor` / `release:patch`：显式指定版本递增档位；
+     - `skip-release`：本次合并到 `main` 跳过自动发版。
+   - 确保 PR 的 `Build and Test` CI 全部通过。
+2. **合并 PR 到 `main`**（支持 Merge Commit、Squash and merge、Rebase and merge 三种方式）。
+3. **自动触发 `.github/workflows/release.yml`**：
+   - `prepare` 阶段自动拉取最新 `origin/main`，检测变更文件与上次 Release 状态、读取 PR 标签与标题并计算目标版本 `vX.Y.Z`；若为纯文档/规则/skills/CI 改动且上次发布成功，或已带有 `skip-release` 标签，则自动跳过发版。
+   - `build-release` 阶段**先在 `windows-latest` 上运行全部单元测试**（测试失败不会产生脏提交或孤儿 tag），测试通过后在同一次流水线中执行 `./build/Publish-Release.ps1` 自动更新 `Directory.Build.props` 与 `CHANGELOG.md`、提交 `chore(release): publish vX.Y.Z`、创建带报告正文的 annotated tag `vX.Y.Z` 并推送回 `main`，紧接着构建双版本单文件、校验产物并发布 GitHub Release（因同流水线使用 `GITHUB_TOKEN` 推送，不会产生重复触发或循环）。
+4. **本地同步与结果确认**：
+   - 确认 GitHub Actions `Release` 运行成功且对应 Release 资产（双版本 zip + `release-metadata.json`）已发布；
+   - 切回本地 `main` 后可执行 `git pull --tags origin main` 同步远程自动生成的发版提交与 tag。
+   - 若未来对 `main` 启用了禁止 `GITHUB_TOKEN` 直接推送的分支保护规则，需在 Ruleset 中放行 GitHub Actions 绕过，或改用路径 B 手动发版。
+
+## 路径 B：直接推送 `main`（本地一键发版标准步骤）
+
+当直接在 `main` 分支工作并推送到远程，或需要手工润色自定义发布报告（`-ReportFile`）时使用本路径。
 在 Windows PowerShell 下执行 git 命令前，始终先设置 UTF-8 输出编码，避免中文提交信息乱码：
 
 ```powershell
@@ -40,7 +62,7 @@ description: 在 ScreenManagement 包含功能/代码修改或上次发布失败
 
 ### 1. 检查工作区、同步 README 并提交本地改动
 
-1. 运行 `git status -sb` 与 `git branch --show-current`，确认不在 detached HEAD 状态。
+1. 运行 `git status -sb` 与 `git branch --show-current`，确认位于 `main` 分支且不在 detached HEAD 状态。
 2. **功能更新必同步 README**：若自上次发布以来包含**功能更新**（新增功能、显著界面/交互变更、架构或发布流程变化），提交前**必须同步更新** `README.md` 与 `README.en.md` 中的对应功能特性或使用说明，确保文档与程序能力保持一致。
 3. 确认本地 `dotnet test src/ScreenManagement.Test/ScreenManagement.Test.csproj` 全部通过。
 4. 如果工作区仍有属于本次发布的未提交改动，先审查 `git diff --stat` 并提交到本地分支（推荐使用 Conventional Commits 前缀如 `feat:`、`fix:`、`refactor:`、`docs:`，严禁提交 `bin/`/`obj/`/`publish/`/`temp/` 产物）。
@@ -51,7 +73,7 @@ description: 在 ScreenManagement 包含功能/代码修改或上次发布失败
 执行只读预览脚本：
 
 ```powershell
-& ./build/New-ReleasePlan.ps1 | Format-List PreviousTag, NextTag, BumpLevel, BumpReason, CommitCount
+& ./build/New-ReleasePlan.ps1 | Format-List PreviousTag, NextTag, BumpLevel, BumpReason, CommitCount, HasFunctionalChanges
 (& ./build/New-ReleasePlan.ps1).ReportMarkdown
 ```
 
@@ -83,12 +105,12 @@ description: 在 ScreenManagement 包含功能/代码修改或上次发布失败
 1. 同步修改 `Directory.Build.props` 的 `<Version>` 为 `MAJOR.MINOR.PATCH`，并通过 `dotnet msbuild src/ScreenManagement.UI/ScreenManagement.UI.csproj -getProperty:Version` 校验生效。
 2. 将本次发布报告写入 `CHANGELOG.md` 顶部并创建发布提交：`chore(release): publish vX.Y.Z`。
 3. 自动创建带完整报告正文的 annotated tag：`git tag -a vX.Y.Z -F ...`（绝不覆盖已有 tag）。
-4. 自动执行 `git push origin HEAD` 与 `git push origin vX.Y.Z`，直接触发 GitHub Actions 的 `Release` 工作流。
+4. 自动执行 `git push origin HEAD` 与 `git push origin vX.Y.Z`，直接触发 GitHub Actions 的 `Release` 工作流（同时 `main` 分支自动发版检测会识别 `chore(release): publish vX.Y.Z` 并跳过重复执行）。
 
 ### 4. 输出发布结果
 
 完成后向用户简明回报：
-- 推送的分支与提交 SHA
+- 合并/推送的分支、PR 编号（若有）与提交 SHA
 - 同步后的 `<Version>` 与推送的 tag（`vX.Y.Z`）
 - 本次发布报告摘要
-- 已自动触发 `.github/workflows/release.yml` 构建双版本单文件并发布 GitHub Release。
+- `.github/workflows/release.yml` 的触发/执行状态与 GitHub Release 链接。
