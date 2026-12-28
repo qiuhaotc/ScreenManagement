@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace ScreenManagement.Business.Native;
 
@@ -59,6 +60,16 @@ public static class NativeMethods
     public static extern int DisplayConfigGetDeviceInfo(
         ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
 
+    /// <summary>获取源显示设备名称（如 \\.\DISPLAY1）</summary>
+    [DllImport(User32, SetLastError = true)]
+    public static extern int DisplayConfigGetDeviceInfo(
+        ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
+
+    /// <summary>获取 HDR 模式下 SDR 内容白电平</summary>
+    [DllImport(User32, SetLastError = true)]
+    public static extern int DisplayConfigGetDeviceInfo(
+        ref DISPLAYCONFIG_SDR_WHITE_LEVEL requestPacket);
+
     /// <summary>获取高级颜色（HDR）信息</summary>
     [DllImport(User32, SetLastError = true)]
     public static extern int DisplayConfigGetDeviceInfo(
@@ -73,6 +84,11 @@ public static class NativeMethods
     [DllImport(User32, SetLastError = true)]
     public static extern int DisplayConfigSetDeviceInfo(
         ref DISPLAYCONFIG_DEVICE_INFO_HEADER requestPacket);
+
+    /// <summary>设置 HDR 模式下的 SDR 内容白电平</summary>
+    [DllImport(User32, SetLastError = true)]
+    public static extern int DisplayConfigSetDeviceInfo(
+        ref DISPLAYCONFIG_SET_SDR_WHITE_LEVEL requestPacket);
 
     /// <summary>设置高级颜色（HDR）状态</summary>
     [DllImport(User32, SetLastError = true)]
@@ -108,6 +124,85 @@ public static class NativeMethods
     // 显示器枚举 API
     // ══════════════════════════════════════════════
 
+
+    /// <summary>获取显示器信息（Unicode 精确版本）</summary>
+    [DllImport(User32, EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfoW(
+        IntPtr hMonitor,
+        ref MONITORINFOEXW lpmi);
+
+    // ══════════════════════════════════════════════
+    // DDC/CI 显示器亮度控制 API (dxva2.dll)
+    // ══════════════════════════════════════════════
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(
+        IntPtr hMonitor,
+        out uint pdwNumberOfPhysicalMonitors);
+
+    [DllImport(Dxva2, CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetPhysicalMonitorsFromHMONITOR(
+        IntPtr hMonitor,
+        uint dwPhysicalMonitorArraySize,
+        [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyPhysicalMonitor(
+        IntPtr hMonitor);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorCapabilities(
+        SafePhysicalMonitorHandle hMonitor,
+        out MC_CAPS pdwMonitorCapabilities,
+        out uint pdwSupportedColorTemperatures);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorBrightness(
+        SafePhysicalMonitorHandle hMonitor,
+        out uint pdwMinimumBrightness,
+        out uint pdwCurrentBrightness,
+        out uint pdwMaximumBrightness);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetMonitorBrightness(
+        SafePhysicalMonitorHandle hMonitor,
+        uint dwNewBrightness);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCapabilitiesStringLength(
+        SafePhysicalMonitorHandle hMonitor,
+        out uint pdwCapabilitiesStringLengthInCharacters);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CapabilitiesRequestAndCapabilitiesReply(
+        SafePhysicalMonitorHandle hMonitor,
+        [MarshalAs(UnmanagedType.LPStr)] [Out] StringBuilder pszASCIICapabilitiesString,
+        uint dwCapabilitiesStringLengthInCharacters);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetVCPFeatureAndVCPFeatureReply(
+        SafePhysicalMonitorHandle hMonitor,
+        byte bVCPCode,
+        out MC_VCP_CODE_TYPE pvct,
+        out uint pdwCurrentValue,
+        out uint pdwMaximumValue);
+
+    [DllImport(Dxva2, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetVCPFeature(
+        SafePhysicalMonitorHandle hMonitor,
+        byte bVCPCode,
+        uint dwNewValue);
     /// <summary>枚举显示设备</summary>
     [DllImport(User32, CharSet = CharSet.Ansi, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -221,5 +316,21 @@ public struct MONITORINFOEX
     public static MONITORINFOEX Create()
     {
         return new MONITORINFOEX { cbSize = (uint)Marshal.SizeOf<MONITORINFOEX>() };
+    }
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct MONITORINFOEXW
+{
+    public uint cbSize;
+    public RECT rcMonitor;
+    public RECT rcWork;
+    public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+    public string szDevice;
+
+    public static MONITORINFOEXW Create()
+    {
+        return new MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>() };
     }
 }

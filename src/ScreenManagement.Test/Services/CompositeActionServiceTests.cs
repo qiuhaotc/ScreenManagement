@@ -322,4 +322,208 @@ public class CompositeActionServiceTests
         currentDisplayMode.Should().Be(DisplayMode.Extend);
         hdrState.Should().BeFalse();
     }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 亮度动作与组合动作状态恢复测试
+    // ──────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task StateRestore_SetBrightnessFixed_ToleranceWithinOnePercent_TriggersRestore()
+    {
+        var config = AppConfig.CreateDefault();
+        config.EnableStateRestore = true;
+
+        var mockScheduler = new Mock<IBrightnessSchedulerService>();
+        var mockBrightness = new Mock<IBrightnessService>();
+        var mockMonitors = new Mock<IMonitorEnumerationService>();
+
+        var displays = new List<DisplayInfo>
+        {
+            new() { DeviceId = "disp-1", DisplayName = "Monitor 1", IsActive = true, SupportsBrightness = true, CurrentBrightness = 80 }
+        };
+        int hwBrightness = 80;
+        string? activeCurve = BrightnessCurve.DefaultCurveId;
+
+        _mockConfigService.Setup(c => c.LoadAsync()).ReturnsAsync(config);
+        mockMonitors.Setup(m => m.GetDisplaysAsync()).ReturnsAsync(displays);
+        mockBrightness.Setup(b => b.GetCapability("disp-1"))
+            .Returns(() => new BrightnessCapability(true, BrightnessControlMethod.Wmi, hwBrightness));
+        mockBrightness.Setup(b => b.GetBrightnessAsync("disp-1"))
+            .ReturnsAsync(() => hwBrightness);
+
+        mockScheduler.Setup(s => s.GetEffectiveCurveId("disp-1")).Returns(() => activeCurve);
+        mockScheduler.Setup(s => s.CaptureSnapshotAsync(It.IsAny<IReadOnlyList<string>?>(), false))
+            .ReturnsAsync(() => new BrightnessRestoreSnapshot
+            {
+                WasApplyToAll = false,
+                TargetDisplayEntries =
+                [
+                    new DisplayBrightnessRestoreEntry
+                    {
+                        DeviceId = "disp-1",
+                        PreviousCurveId = activeCurve,
+                        PreviousBrightness = hwBrightness
+                    }
+                ]
+            });
+
+        // 模拟 WMI 离散档位：请求 60%，硬件实际落在 59%（在 ±1% 容差内）
+        mockScheduler.Setup(s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 60, false))
+            .Callback(() =>
+            {
+                activeCurve = null;
+                hwBrightness = 59;
+            })
+            .Returns(Task.CompletedTask);
+
+        mockScheduler.Setup(s => s.RestoreSnapshotAsync(It.IsAny<BrightnessRestoreSnapshot>(), false))
+            .Callback<BrightnessRestoreSnapshot, bool>((snap, _) =>
+            {
+                activeCurve = snap.TargetDisplayEntries[0].PreviousCurveId;
+                hwBrightness = snap.TargetDisplayEntries[0].PreviousBrightness ?? 80;
+            })
+            .Returns(Task.CompletedTask);
+
+        var service = new CompositeActionService(
+            _mockDisplayService.Object,
+            _mockHdrService.Object,
+            _mockConfigService.Object,
+            _mockLogger.Object,
+            mockScheduler.Object,
+            mockBrightness.Object,
+            mockMonitors.Object);
+
+        var binding = new HotkeyBinding
+        {
+            Id = "bri-fixed",
+            ActionType = HotkeyActionType.SetBrightness,
+            BrightnessMode = BrightnessMode.Fixed,
+            TargetBrightness = 60,
+            TargetDisplayIds = ["disp-1"]
+        };
+
+        // 第一次：应用固定 60%（硬件实落 59%）
+        await service.ExecuteAsync(binding);
+        hwBrightness.Should().Be(59);
+        activeCurve.Should().BeNull();
+
+        // 第二次：59% 在 60%±1% 容差内 → 应触发状态恢复，还原回原曲线与 80%
+        await service.ExecuteAsync(binding);
+        activeCurve.Should().Be(BrightnessCurve.DefaultCurveId);
+        hwBrightness.Should().Be(80);
+    }
+
+    [Fact]
+    public async Task StateRestore_CompositeDisplayHdrAndBrightness_RefreshesChannelAndRestoresAll()
+    {
+        var config = AppConfig.CreateDefault();
+        config.EnableStateRestore = true;
+
+        var mockScheduler = new Mock<IBrightnessSchedulerService>();
+        var mockBrightness = new Mock<IBrightnessService>();
+        var mockMonitors = new Mock<IMonitorEnumerationService>();
+
+        var currentMode = DisplayMode.Extend;
+        bool currentHdr = false;
+        int currentBri = 85;
+        string? currentCurve = BrightnessCurve.DefaultCurveId;
+
+        var displays = new List<DisplayInfo>
+        {
+            new() { DeviceId = "disp-1", DisplayName = "OLED", IsActive = true, SupportsBrightness = true, CurrentBrightness = 85 },
+            new() { DeviceId = "disp-unsupported", DisplayName = "OldVGA", IsActive = true, SupportsBrightness = false }
+        };
+
+        _mockConfigService.Setup(c => c.LoadAsync()).ReturnsAsync(config);
+        _mockDisplayService.Setup(d => d.GetCurrentMode()).Returns(() => currentMode);
+        _mockDisplayService.Setup(d => d.SetDisplayModeAsync(It.IsAny<DisplayMode>()))
+            .Callback<DisplayMode>(m => currentMode = m)
+            .ReturnsAsync(true);
+        _mockHdrService.Setup(h => h.IsHdrEnabledAsync("disp-1")).ReturnsAsync(() => currentHdr);
+        _mockHdrService.Setup(h => h.SetHdrAsync("disp-1", It.IsAny<bool>()))
+            .Callback<string, bool>((_, v) => currentHdr = v)
+            .ReturnsAsync(true);
+
+        mockMonitors.Setup(m => m.GetDisplaysAsync()).ReturnsAsync(displays);
+        mockMonitors.Setup(m => m.RefreshAsync()).Returns(Task.CompletedTask);
+        mockBrightness.Setup(b => b.GetCapability("disp-1"))
+            .Returns(() => new BrightnessCapability(true, BrightnessControlMethod.HdrSdrWhiteLevel, currentBri));
+        mockBrightness.Setup(b => b.GetCapability("disp-unsupported"))
+            .Returns(BrightnessCapability.Unsupported("No DDC"));
+        mockBrightness.Setup(b => b.GetBrightnessAsync("disp-1")).ReturnsAsync(() => currentBri);
+
+        mockScheduler.Setup(s => s.GetEffectiveCurveId("disp-1")).Returns(() => currentCurve);
+        mockScheduler.Setup(s => s.CaptureSnapshotAsync(It.IsAny<IReadOnlyList<string>?>(), false))
+            .ReturnsAsync(() => new BrightnessRestoreSnapshot
+            {
+                WasApplyToAll = false,
+                TargetDisplayEntries =
+                [
+                    new DisplayBrightnessRestoreEntry
+                    {
+                        DeviceId = "disp-1",
+                        PreviousCurveId = currentCurve,
+                        PreviousBrightness = currentBri
+                    }
+                ]
+            });
+        mockScheduler.Setup(s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 40, false))
+            .Callback(() =>
+            {
+                currentCurve = null;
+                currentBri = 40;
+            })
+            .Returns(Task.CompletedTask);
+        mockScheduler.Setup(s => s.RestoreSnapshotAsync(It.IsAny<BrightnessRestoreSnapshot>(), false))
+            .Callback<BrightnessRestoreSnapshot, bool>((snap, _) =>
+            {
+                currentCurve = snap.TargetDisplayEntries[0].PreviousCurveId;
+                currentBri = snap.TargetDisplayEntries[0].PreviousBrightness ?? 85;
+            })
+            .Returns(Task.CompletedTask);
+
+        var service = new CompositeActionService(
+            _mockDisplayService.Object,
+            _mockHdrService.Object,
+            _mockConfigService.Object,
+            _mockLogger.Object,
+            mockScheduler.Object,
+            mockBrightness.Object,
+            mockMonitors.Object);
+
+        var movieMode = new HotkeyBinding
+        {
+            Id = "movie-mode",
+            ActionType = HotkeyActionType.CompositeAction,
+            SubActions =
+            [
+                new HotkeyBinding { Id = "m-disp", ActionType = HotkeyActionType.SetDisplayMode, TargetMode = DisplayMode.External },
+                new HotkeyBinding { Id = "m-hdr", ActionType = HotkeyActionType.ToggleHdr, TargetDisplayId = "disp-1", HdrTargetState = true },
+                new HotkeyBinding
+                {
+                    Id = "m-bri",
+                    ActionType = HotkeyActionType.SetBrightness,
+                    BrightnessMode = BrightnessMode.Fixed,
+                    TargetBrightness = 40,
+                    TargetDisplayIds = ["disp-1", "disp-unsupported"]
+                }
+            ]
+        };
+
+        // 第一次：切 External + 开 HDR + 刷新通道 + 亮度设为 40%（自动忽略 disp-unsupported）
+        await service.ExecuteAsync(movieMode);
+        currentMode.Should().Be(DisplayMode.External);
+        currentHdr.Should().BeTrue();
+        currentBri.Should().Be(40);
+        currentCurve.Should().BeNull();
+        mockMonitors.Verify(m => m.RefreshAsync(), Times.Once);
+
+        // 第二次：完整恢复为 Extend + 关 HDR + 恢复默认节律曲线与原亮度
+        await service.ExecuteAsync(movieMode);
+        currentMode.Should().Be(DisplayMode.Extend);
+        currentHdr.Should().BeFalse();
+        currentCurve.Should().Be(BrightnessCurve.DefaultCurveId);
+        currentBri.Should().Be(85);
+        mockMonitors.Verify(m => m.RefreshAsync(), Times.Exactly(2));
+    }
 }

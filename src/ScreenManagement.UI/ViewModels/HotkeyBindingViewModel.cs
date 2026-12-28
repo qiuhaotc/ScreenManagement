@@ -33,13 +33,13 @@ public partial class HotkeyBindingViewModel : ObservableObject
     }
 
     /// <summary>从数据模型创建 ViewModel</summary>
-    public static HotkeyBindingViewModel FromModel(HotkeyBinding model)
+    public static HotkeyBindingViewModel FromModel(HotkeyBinding model, IReadOnlyList<BrightnessCurve>? curves = null)
     {
         var vm = new HotkeyBindingViewModel
         {
             Id = model.Id,
             ActionType = model.ActionType,
-            ActionDescription = GetActionDescription(model),
+            ActionDescription = GetActionDescription(model, curves),
             HotkeyDisplay = FormatHotkey(model.Modifiers, model.Key),
             IsEnabled = model.IsEnabled
         };
@@ -60,7 +60,7 @@ public partial class HotkeyBindingViewModel : ObservableObject
     }
 
     /// <summary>获取动作描述</summary>
-    public static string GetActionDescription(HotkeyBinding model)
+    public static string GetActionDescription(HotkeyBinding model, IReadOnlyList<BrightnessCurve>? curves = null)
     {
         if (!string.IsNullOrWhiteSpace(model.Name))
             return model.Name;
@@ -71,9 +71,31 @@ public partial class HotkeyBindingViewModel : ObservableObject
             HotkeyActionType.ToggleHdr => model.HdrTargetState.HasValue
                 ? $"设置 HDR {(model.HdrTargetState.Value ? "开启" : "关闭")}"
                 : $"切换 HDR ({model.TargetDisplayId ?? "全部"})",
+            HotkeyActionType.SetBrightness => FormatBrightnessDescription(model, curves),
             HotkeyActionType.CompositeAction => $"组合动作 ({model.SubActions?.Count ?? 0} 项)",
             _ => "未知动作"
         };
+    }
+
+    private static string FormatBrightnessDescription(HotkeyBinding model, IReadOnlyList<BrightnessCurve>? curves)
+    {
+        var mode = model.BrightnessMode ?? BrightnessMode.Curve;
+        string targetDesc = model.ApplyToAllDisplays
+            ? "全部支持亮度的显示器"
+            : $"{model.TargetDisplayIds?.Count ?? (string.IsNullOrWhiteSpace(model.TargetDisplayId) ? 0 : 1)} 台显示器";
+
+        if (mode == BrightnessMode.Fixed)
+        {
+            int val = Math.Clamp(model.TargetBrightness ?? 50, 0, 100);
+            return $"设置亮度 {val}% ({targetDesc})";
+        }
+
+        string curveName = curves?
+            .FirstOrDefault(c => string.Equals(c.Id, model.BrightnessCurveId, StringComparison.OrdinalIgnoreCase))?.Name
+            ?? (string.Equals(model.BrightnessCurveId, BrightnessCurve.DefaultCurveId, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(model.BrightnessCurveId)
+                ? BrightnessCurve.DefaultCurveName
+                : "亮度曲线");
+        return $"亮度曲线「{curveName}」({targetDesc})";
     }
 
     private static string VirtualKeyToString(uint key) => key switch

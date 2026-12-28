@@ -26,10 +26,12 @@ public partial class App : System.Windows.Application
         // ========== Business 层服务 ==========
         builder.Services.AddSingleton<IDisplayService, DisplayService>();
         builder.Services.AddSingleton<IHdrService, HdrService>();
+        builder.Services.AddSingleton<IBrightnessService, BrightnessService>();
         builder.Services.AddSingleton<IHotkeyService, HotkeyService>();
         builder.Services.AddSingleton<IMonitorEnumerationService, MonitorEnumerationService>();
         builder.Services.AddSingleton<IConfigService, ConfigService>();
         builder.Services.AddSingleton<IAutostartService, AutostartService>();
+        builder.Services.AddSingleton<IBrightnessSchedulerService, BrightnessSchedulerService>();
         builder.Services.AddSingleton<ICompositeActionService, CompositeActionService>();
         builder.Services.AddSingleton<IAppUpdateService, GitHubAppUpdateService>();
 
@@ -40,12 +42,14 @@ public partial class App : System.Windows.Application
         // ========== ViewModels ==========
         builder.Services.AddTransient<MainViewModel>();
         builder.Services.AddTransient<HotkeySettingsViewModel>();
+        builder.Services.AddTransient<BrightnessCurveViewModel>();
         builder.Services.AddTransient<AboutViewModel>();
         builder.Services.AddTransient<UpdateViewModel>();
 
         // ========== Windows ==========
         builder.Services.AddTransient<MainWindow>();
         builder.Services.AddTransient<HotkeySettingsWindow>();
+        builder.Services.AddTransient<BrightnessCurveWindow>();
         builder.Services.AddTransient<AboutWindow>();
         builder.Services.AddTransient<UpdateWindow>();
 
@@ -146,6 +150,10 @@ public partial class App : System.Windows.Application
         MainWindow = mainWindow;
         new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
 
+        // 5. 启动 24 小时亮度曲线后台节律调度服务（自动恢复持久化的曲线状态并同步）
+        var brightnessScheduler = GetRequiredService<IBrightnessSchedulerService>();
+        _ = brightnessScheduler.StartAsync();
+
         if (isUpdatedRestart)
         {
             var updateService = GetRequiredService<IAppUpdateService>();
@@ -185,6 +193,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        (MainWindow as MainWindow)?.DetachSystemEvents();
+        GetService<IBrightnessSchedulerService>()?.Dispose();
+        GetService<IBrightnessService>()?.Dispose();
+
         var hotkeyService = GetService<IHotkeyService>();
         hotkeyService?.UnregisterAll();
 
