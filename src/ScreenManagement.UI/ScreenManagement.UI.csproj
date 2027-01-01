@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Resource Include="app.ico" />
+    <Resource Include="Resources\Fonts\HarmonyOS_Sans_SC\*.ttf" />
   </ItemGroup>
 
   <ItemGroup>

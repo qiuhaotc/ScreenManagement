@@ -157,6 +157,7 @@ public partial class MainViewModel : ObservableObject
         var app = (App)System.Windows.Application.Current;
         var window = app.GetRequiredService<BrightnessCurveWindow>();
         window.Owner = System.Windows.Application.Current.MainWindow;
+        await window.PrepareAsync();
         if (window.ShowDialog() == true)
         {
             await SyncCurveOptionsAndStateAsync();
@@ -165,14 +166,12 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenHotkeySettings()
+    private async Task OpenHotkeySettingsAsync()
     {
         var app = (App)System.Windows.Application.Current;
-        var vm = app.GetRequiredService<HotkeySettingsViewModel>();
-        var window = new HotkeySettingsWindow(vm)
-        {
-            Owner = System.Windows.Application.Current.MainWindow
-        };
+        var window = app.GetRequiredService<HotkeySettingsWindow>();
+        window.Owner = System.Windows.Application.Current.MainWindow;
+        await window.PrepareAsync();
         window.ShowDialog();
     }
 

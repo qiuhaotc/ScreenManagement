@@ -147,6 +147,7 @@ public partial class App : System.Windows.Application
 
         // 4. 创建主窗口并触发 HWND（EnsureHandle 不显示窗口）以便热键注册生效
         var mainWindow = GetRequiredService<MainWindow>();
+        mainWindow.ApplySavedSize(config.MainWindowSize);
         MainWindow = mainWindow;
         new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle();
 

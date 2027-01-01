@@ -6,19 +6,27 @@
         xmlns:vm="clr-namespace:ScreenManagement.UI.ViewModels"
         xmlns:converters="clr-namespace:ScreenManagement.UI.Converters"
         mc:Ignorable="d"
-        Title="{Binding Title}" Width="540"
-        SizeToContent="Height" MinHeight="400" MaxHeight="760"
+        Title="{Binding Title}" Width="540" Height="760"
+        MinWidth="460" MinHeight="560"
         WindowStartupLocation="CenterOwner"
-        ResizeMode="NoResize"
         Background="{StaticResource WindowBackgroundBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
         d:DataContext="{d:DesignInstance Type=vm:HotkeyEditViewModel}">
 
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVis"/>
+        <converters:NotConverter x:Key="NotConverter"/>
     </Window.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="20">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ── 名称与动作类型（固定顶部） ── -->
+        <StackPanel Grid.Row="0">
 
             <!-- ── 自定义名称 ── -->
             <TextBlock Text="名称（可选，留空则自动生成描述）" FontSize="12" Margin="0,0,0,4"/>
@@ -35,6 +43,14 @@
                 <ComboBoxItem Content="设置亮度（固定值 / 亮度曲线）"/>
                 <ComboBoxItem Content="组合动作（多项同时执行）"/>
             </ComboBox>
+        </StackPanel>
+
+        <!-- ── 动作配置区（占满剩余高度）：非组合动作可滚动，组合动作子动作列表自动伸缩 ── -->
+        <Grid Grid.Row="1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Visibility="{Binding IsCompositeAction, Converter={StaticResource NotConverter}}">
+                <StackPanel>
 
             <!-- ── 切换显示模式：目标模式 ── -->
             <StackPanel Visibility="{Binding IsSetDisplayMode, Converter={StaticResource BoolToVis}}"
@@ -118,6 +134,27 @@
                         </Grid>
                     </StackPanel>
 
+                    <!-- 执行延迟（等待显示器开启后可被检测再设置亮度） -->
+                    <StackPanel Margin="0,0,0,10">
+                        <TextBlock Text="执行延迟（秒，1–10；等待显示器开启并完成检测后再设置亮度）"
+                                   FontSize="12" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="48"/>
+                            </Grid.ColumnDefinitions>
+                            <Slider Grid.Column="0" Minimum="1" Maximum="10"
+                                    IsSnapToTickEnabled="True" TickFrequency="1"
+                                    Value="{Binding BrightnessDelaySeconds, Mode=TwoWay}"
+                                    VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Run Text="{Binding BrightnessDelaySeconds, Mode=OneWay}"/>
+                                <Run Text=" 秒"/>
+                            </TextBlock>
+                        </Grid>
+                    </StackPanel>
+
                     <!-- 目标显示器（动态全部 或 多选） -->
                     <TextBlock Text="目标显示器（支持多选共用同一配置；不支持亮度的显示器不可选）"
                                FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,6"/>
@@ -154,16 +191,26 @@
                     </Border>
                 </StackPanel>
             </Border>
+                </StackPanel>
+            </ScrollViewer>
 
-            <!-- ── 组合动作：子动作列表 ── -->
-            <StackPanel Visibility="{Binding IsCompositeAction, Converter={StaticResource BoolToVis}}"
-                        Margin="0,0,0,14">
-                <TextBlock Text="子动作列表（可添加多项显示模式、HDR、亮度子动作按顺序执行）"
+            <!-- ── 组合动作：子动作列表（随窗口高度自动伸缩） ── -->
+            <Grid Visibility="{Binding IsCompositeAction, Converter={StaticResource BoolToVis}}"
+                  Margin="0,0,0,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0"
+                           Text="子动作列表（可添加多项显示模式、HDR、亮度子动作按顺序执行，可用 ↑/↓ 调整执行顺序）"
                            FontSize="12" Margin="0,0,0,6"/>
-                <Border Background="{StaticResource CardBackgroundBrush}"
+                <Border Grid.Row="1"
+                        Background="{StaticResource CardBackgroundBrush}"
                         CornerRadius="6" Padding="8"
-                        MinHeight="56" MaxHeight="290">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        MinHeight="80">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl ItemsSource="{Binding SubActions}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:SubActionViewModel}">
@@ -171,12 +218,12 @@
                                             Background="{StaticResource ItemBackgroundBrush}"
                                             CornerRadius="5">
                                         <StackPanel>
-                                            <!-- 第一行：子动作类型 + 简短参数 + 删除按钮 -->
+                                            <!-- 第一行：子动作类型 + 简短参数 + 排序/删除按钮 -->
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="122"/>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="28"/>
+                                                    <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
 
                                                 <ComboBox Grid.Column="0"
@@ -228,14 +275,31 @@
                                                     </ComboBox>
                                                 </Grid>
 
-                                                <!-- 删除按钮 -->
-                                                <Button Grid.Column="2"
-                                                        Content="✕" Width="28" Height="28"
-                                                        FontSize="11"
-                                                        Style="{StaticResource IconButtonStyle}"
-                                                        Command="{Binding DataContext.RemoveSubActionCommand,
-                                                            RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}"/>
+                                                <!-- 排序与删除按钮 -->
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal"
+                                                            VerticalAlignment="Top">
+                                                    <Button Content="↑" Width="22" Height="28"
+                                                            FontSize="11"
+                                                            ToolTip="上移子动作"
+                                                            Style="{StaticResource IconButtonStyle}"
+                                                            Command="{Binding DataContext.MoveSubActionUpCommand,
+                                                                RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                    <Button Content="↓" Width="22" Height="28"
+                                                            FontSize="11"
+                                                            ToolTip="下移子动作"
+                                                            Style="{StaticResource IconButtonStyle}"
+                                                            Command="{Binding DataContext.MoveSubActionDownCommand,
+                                                                RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                    <Button Content="✕" Width="28" Height="28"
+                                                            FontSize="11"
+                                                            ToolTip="删除子动作"
+                                                            Style="{StaticResource IconButtonStyle}"
+                                                            Command="{Binding DataContext.RemoveSubActionCommand,
+                                                                RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </StackPanel>
                                             </Grid>
 
                                             <!-- 亮度子动作详细配置行 -->
@@ -278,6 +342,27 @@
                                                     </TextBlock>
                                                 </Grid>
 
+                                                <!-- 执行延迟（等待显示器开启后可被检测再设置亮度） -->
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="44"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="延迟（等待开启）"
+                                                               FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}"
+                                                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                    <Slider Grid.Column="1" Minimum="1" Maximum="10"
+                                                            IsSnapToTickEnabled="True" TickFrequency="1"
+                                                            Value="{Binding BrightnessDelaySeconds, Mode=TwoWay}"
+                                                            VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <Run Text="{Binding BrightnessDelaySeconds, Mode=OneWay}"/>
+                                                        <Run Text=" 秒"/>
+                                                    </TextBlock>
+                                                </Grid>
+
                                                 <!-- 目标显示器多选 -->
                                                 <CheckBox Content="全部支持亮度的显示器（动态）"
                                                           IsChecked="{Binding ApplyToAllDisplays}"
@@ -309,11 +394,14 @@
                         </ItemsControl>
                     </ScrollViewer>
                 </Border>
-                <Button Content="+ 添加子动作" Height="30" Margin="0,8,0,0"
+                <Button Grid.Row="2" Content="+ 添加子动作" Height="30" Margin="0,8,0,0"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Command="{Binding AddSubActionCommand}"/>
-            </StackPanel>
+            </Grid>
+        </Grid>
 
+        <!-- ── 修饰键与底部操作（固定底部） ── -->
+        <StackPanel Grid.Row="2">
             <!-- ── 修饰键 ── -->
             <TextBlock Text="修饰键" FontSize="12" Margin="0,0,0,6"/>
             <WrapPanel Margin="0,0,0,14">
@@ -349,5 +437,5 @@
             </StackPanel>
 
         </StackPanel>
-    </ScrollViewer>
+    </Grid>
 </Window>

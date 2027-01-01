@@ -10,6 +10,8 @@ public class CompositeActionService : ICompositeActionService
     /// <summary>固定亮度状态恢复的容差（±1%，兼容 WMI 离散档位与 DDC/CI 归一化四舍五入）</summary>
     public const int FixedBrightnessTolerance = 1;
 
+    private static readonly TimeSpan SubActionDelay = TimeSpan.FromMilliseconds(500);
+
     private readonly IDisplayService _displayService;
     private readonly IHdrService _hdrService;
     private readonly IConfigService _configService;
@@ -17,6 +19,7 @@ public class CompositeActionService : ICompositeActionService
     private readonly IBrightnessSchedulerService? _brightnessScheduler;
     private readonly IBrightnessService? _brightnessService;
     private readonly IMonitorEnumerationService? _monitorService;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>记录每个绑定上次切换前的显示模式，键为 binding.Id</summary>
     private readonly Dictionary<string, DisplayMode> _previousDisplayModes = new();
@@ -34,7 +37,8 @@ public class CompositeActionService : ICompositeActionService
         ILogger<CompositeActionService> logger,
         IBrightnessSchedulerService? brightnessScheduler = null,
         IBrightnessService? brightnessService = null,
-        IMonitorEnumerationService? monitorService = null)
+        IMonitorEnumerationService? monitorService = null,
+        TimeProvider? timeProvider = null)
     {
         _displayService = displayService;
         _hdrService = hdrService;
@@ -43,6 +47,7 @@ public class CompositeActionService : ICompositeActionService
         _brightnessScheduler = brightnessScheduler;
         _brightnessService = brightnessService;
         _monitorService = monitorService;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -169,6 +174,10 @@ public class CompositeActionService : ICompositeActionService
             return;
         }
 
+        // 先等待配置的延迟并刷新亮度能力，确保刚开启的显示器已被系统识别
+        var ctx = new CompositeExecutionContext(_timeProvider.GetUtcNow());
+        await PrepareBrightnessAsync(binding, ctx);
+
         var config = await _configService.LoadAsync();
         if (config.EnableStateRestore)
         {
@@ -209,7 +218,7 @@ public class CompositeActionService : ICompositeActionService
         _logger.LogInformation("Executing {Count} sub-actions", subActions.Count);
 
         var config = await _configService.LoadAsync();
-        var ctx = new CompositeExecutionContext();
+        var ctx = new CompositeExecutionContext(_timeProvider.GetUtcNow());
 
         if (!config.EnableStateRestore)
         {
@@ -217,7 +226,7 @@ public class CompositeActionService : ICompositeActionService
             foreach (var sub in subActions)
             {
                 await ApplySubActionAsync(sub, ctx);
-                await Task.Delay(500);
+                await Task.Delay(SubActionDelay, _timeProvider);
             }
             _logger.LogInformation("Composite action completed ({Count} sub-actions)", subActions.Count);
             return;
@@ -234,7 +243,7 @@ public class CompositeActionService : ICompositeActionService
             foreach (var sub in subActions)
             {
                 await RestoreSubActionAsync(sub, ctx);
-                await Task.Delay(500);
+                await Task.Delay(SubActionDelay, _timeProvider);
             }
         }
         else
@@ -245,7 +254,7 @@ public class CompositeActionService : ICompositeActionService
             foreach (var sub in subActions)
             {
                 await ApplySubActionAsync(sub, ctx);
-                await Task.Delay(500);
+                await Task.Delay(SubActionDelay, _timeProvider);
             }
         }
 
@@ -413,7 +422,7 @@ public class CompositeActionService : ICompositeActionService
                 if (sub.TargetMode.HasValue)
                 {
                     bool r = await _displayService.SetDisplayModeAsync(sub.TargetMode.Value);
-                    if (r) ctx.DisplayOrHdrChanged = true;
+                    if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                     _logger.LogInformation("[Composite] SetDisplayMode({Mode}) result: {Result}", sub.TargetMode.Value, r);
                 }
                 break;
@@ -422,7 +431,7 @@ public class CompositeActionService : ICompositeActionService
                 if (!string.IsNullOrEmpty(sub.TargetDisplayId))
                 {
                     bool r = await _hdrService.SetHdrAsync(sub.TargetDisplayId, sub.HdrTargetState.Value);
-                    if (r) ctx.DisplayOrHdrChanged = true;
+                    if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                     _logger.LogInformation("[Composite] SetHdr({Display}, {State}) result: {Result}",
                         sub.TargetDisplayId, sub.HdrTargetState.Value, r);
                 }
@@ -432,13 +441,13 @@ public class CompositeActionService : ICompositeActionService
                 if (!string.IsNullOrEmpty(sub.TargetDisplayId))
                 {
                     bool r = await _hdrService.ToggleHdrAsync(sub.TargetDisplayId);
-                    if (r) ctx.DisplayOrHdrChanged = true;
+                    if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                     _logger.LogInformation("[Composite] ToggleHdr({Display}) result: {Result}", sub.TargetDisplayId, r);
                 }
                 break;
 
             case HotkeyActionType.SetBrightness:
-                await RefreshBeforeBrightnessIfNeededAsync(ctx);
+                await PrepareBrightnessAsync(sub, ctx);
                 await ApplyBrightnessCoreAsync(sub, refreshHardwareFirst: false);
                 break;
 
@@ -447,7 +456,7 @@ public class CompositeActionService : ICompositeActionService
                 foreach (var nested in sub.SubActions ?? [])
                 {
                     await ApplySubActionAsync(nested, ctx);
-                    await Task.Delay(500);
+                    await Task.Delay(SubActionDelay, _timeProvider);
                 }
                 break;
         }
@@ -463,7 +472,7 @@ public class CompositeActionService : ICompositeActionService
                 {
                     _previousDisplayModes.Remove(sub.Id);
                     bool r = await _displayService.SetDisplayModeAsync(prevMode);
-                    if (r) ctx.DisplayOrHdrChanged = true;
+                    if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                     _logger.LogInformation("[Composite] RestoreDisplayMode({Mode}) result: {Result}", prevMode, r);
                 }
                 break;
@@ -476,7 +485,7 @@ public class CompositeActionService : ICompositeActionService
                     {
                         _previousHdrStates.Remove(key);
                         bool r = await _hdrService.SetHdrAsync(sub.TargetDisplayId, prevHdr);
-                        if (r) ctx.DisplayOrHdrChanged = true;
+                        if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                         _logger.LogInformation("[Composite] RestoreHdr({Display}, {State}) result: {Result}",
                             sub.TargetDisplayId, prevHdr, r);
                     }
@@ -488,7 +497,7 @@ public class CompositeActionService : ICompositeActionService
                 if (!string.IsNullOrEmpty(sub.TargetDisplayId))
                 {
                     bool r = await _hdrService.ToggleHdrAsync(sub.TargetDisplayId);
-                    if (r) ctx.DisplayOrHdrChanged = true;
+                    if (r) ctx.MarkDisplayOrHdrChanged(_timeProvider.GetUtcNow());
                     _logger.LogInformation("[Composite] ToggleHdr(restore) {Display} result: {Result}", sub.TargetDisplayId, r);
                 }
                 break;
@@ -498,7 +507,7 @@ public class CompositeActionService : ICompositeActionService
                     _previousBrightnessStates.TryGetValue(sub.Id, out var prevSnapshot))
                 {
                     _previousBrightnessStates.Remove(sub.Id);
-                    await RefreshBeforeBrightnessIfNeededAsync(ctx);
+                    await PrepareBrightnessAsync(sub, ctx);
                     await _brightnessScheduler.RestoreSnapshotAsync(prevSnapshot, refreshHardwareFirst: false);
                     _logger.LogInformation("[Composite] RestoreBrightness completed for {Id}", sub.Id);
                 }
@@ -508,7 +517,7 @@ public class CompositeActionService : ICompositeActionService
                 foreach (var nested in sub.SubActions ?? [])
                 {
                     await RestoreSubActionAsync(nested, ctx);
-                    await Task.Delay(500);
+                    await Task.Delay(SubActionDelay, _timeProvider);
                 }
                 break;
         }
@@ -540,14 +549,35 @@ public class CompositeActionService : ICompositeActionService
         }
     }
 
-    private async Task RefreshBeforeBrightnessIfNeededAsync(CompositeExecutionContext ctx)
+    /// <summary>
+    /// 亮度执行前准备：等待配置的延迟（默认 5 秒，1–10 秒），再重新探测显示器与亮度通道，
+    /// 避免显示模式切换后显示器尚未开启/就绪导致亮度无法下发或误判为不支持。
+    /// 组合动作中多个亮度子动作共用同一参考时间（最近一次显示模式/HDR 切换或动作开始），不会重复累计等待。
+    /// </summary>
+    private async Task PrepareBrightnessAsync(HotkeyBinding binding, CompositeExecutionContext ctx)
     {
-        if (!ctx.DisplayOrHdrChanged)
+        int delaySeconds = binding.GetBrightnessDelaySeconds();
+        var targetTime = ctx.ReferenceAt + TimeSpan.FromSeconds(delaySeconds);
+        var remaining = targetTime - _timeProvider.GetUtcNow();
+
+        bool waited = false;
+        if (remaining > TimeSpan.Zero)
+        {
+            _logger.LogDebug(
+                "Waiting {Remaining} before setting brightness for binding {BindingId} (configured {Seconds}s)",
+                remaining, binding.Id, delaySeconds);
+            await Task.Delay(remaining, _timeProvider);
+            waited = true;
+        }
+
+        bool displayChanged = ctx.ConsumeDisplayOrHdrChanged();
+        bool needsRefresh = displayChanged ||
+                            waited ||
+                            ctx.LastBrightnessRefreshAt == null ||
+                            ctx.LastBrightnessRefreshAt.Value < ctx.ReferenceAt;
+        if (!needsRefresh)
             return;
 
-        ctx.DisplayOrHdrChanged = false;
-        // 等待显示拓扑或 HDR 切换在 Windows 内完成，再重新探测亮度通道（例如 DDC/CI ↔ HDR SDR 白电平）
-        await Task.Delay(400);
         if (_monitorService != null)
         {
             await _monitorService.RefreshAsync();
@@ -556,6 +586,8 @@ public class CompositeActionService : ICompositeActionService
         {
             await _brightnessService.RefreshCapabilitiesAsync();
         }
+
+        ctx.LastBrightnessRefreshAt = _timeProvider.GetUtcNow();
     }
 
     private async Task<List<DisplayInfo>> ResolveControllableDisplaysAsync(
@@ -608,6 +640,30 @@ public class CompositeActionService : ICompositeActionService
 
     private sealed class CompositeExecutionContext
     {
-        public bool DisplayOrHdrChanged { get; set; }
+        private bool _displayOrHdrChanged;
+
+        public CompositeExecutionContext(DateTimeOffset startedAt)
+        {
+            ReferenceAt = startedAt;
+        }
+
+        /// <summary>亮度延迟的参考时间：最近一次显示模式/HDR 切换时间，初始为动作开始时间</summary>
+        public DateTimeOffset ReferenceAt { get; private set; }
+
+        /// <summary>最近一次亮度能力重新探测时间</summary>
+        public DateTimeOffset? LastBrightnessRefreshAt { get; set; }
+
+        public void MarkDisplayOrHdrChanged(DateTimeOffset timestamp)
+        {
+            _displayOrHdrChanged = true;
+            ReferenceAt = timestamp;
+        }
+
+        public bool ConsumeDisplayOrHdrChanged()
+        {
+            bool changed = _displayOrHdrChanged;
+            _displayOrHdrChanged = false;
+            return changed;
+        }
     }
 }

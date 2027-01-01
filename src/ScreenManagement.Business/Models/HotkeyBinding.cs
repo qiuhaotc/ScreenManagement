@@ -38,6 +38,25 @@ public class HotkeyBinding
     /// <summary>是否动态应用于全部支持亮度的显示器（SetBrightness 时使用）</summary>
     public bool ApplyToAllDisplays { get; set; }
 
+    /// <summary>设置亮度前的最小延迟秒数</summary>
+    public const int MinBrightnessDelaySeconds = 1;
+
+    /// <summary>设置亮度前的最大延迟秒数</summary>
+    public const int MaxBrightnessDelaySeconds = 10;
+
+    /// <summary>设置亮度前的默认延迟秒数（等待显示器开启并可被检测）</summary>
+    public const int DefaultBrightnessDelaySeconds = 5;
+
+    /// <summary>设置亮度前的延迟秒数（SetBrightness 时使用；null 表示使用默认值 5 秒，范围 1–10）</summary>
+    public int? BrightnessDelaySeconds { get; set; }
+
+    /// <summary>获取经过范围约束（1–10 秒，默认 5 秒）的亮度延迟秒数</summary>
+    public int GetBrightnessDelaySeconds() =>
+        Math.Clamp(
+            BrightnessDelaySeconds ?? DefaultBrightnessDelaySeconds,
+            MinBrightnessDelaySeconds,
+            MaxBrightnessDelaySeconds);
+
     /// <summary>修饰键（ModifierKeys 位标志）</summary>
     public ModifierKeys Modifiers { get; set; }
 

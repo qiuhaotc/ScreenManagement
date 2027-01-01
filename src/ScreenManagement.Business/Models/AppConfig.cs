@@ -23,6 +23,18 @@ public class AppConfig
     /// <summary>快捷键触发时，若当前已是目标状态则恢复之前状态（默认开启）</summary>
     public bool EnableStateRestore { get; set; } = true;
 
+    /// <summary>快捷键设置窗口上次的窗口大小（未记录时使用默认大小）</summary>
+    public WindowSizeConfig HotkeySettingsWindowSize { get; set; } = new();
+
+    /// <summary>亮度曲线与节律设置窗口上次的窗口大小（未记录时使用默认大小）</summary>
+    public WindowSizeConfig BrightnessCurveWindowSize { get; set; } = new();
+
+    /// <summary>主窗口上次的窗口大小（未记录时使用默认大小）</summary>
+    public WindowSizeConfig MainWindowSize { get; set; } = new();
+
+    /// <summary>快捷键编辑弹窗上次的窗口大小（未记录时使用默认大小）</summary>
+    public WindowSizeConfig HotkeyEditWindowSize { get; set; } = new();
+
     /// <summary>最小亮度自动调节周期（分钟）</summary>
     public const int MinBrightnessUpdateIntervalMinutes = 1;
 
@@ -49,6 +61,10 @@ public class AppConfig
     {
         HotkeyBindings ??= new List<HotkeyBinding>();
         BrightnessCurves ??= new List<BrightnessCurve>();
+        HotkeySettingsWindowSize = NormalizeWindowSize(HotkeySettingsWindowSize);
+        BrightnessCurveWindowSize = NormalizeWindowSize(BrightnessCurveWindowSize);
+        MainWindowSize = NormalizeWindowSize(MainWindowSize);
+        HotkeyEditWindowSize = NormalizeWindowSize(HotkeyEditWindowSize);
 
         var builtIn = BrightnessCurves.FirstOrDefault(c =>
             string.Equals(c.Id, BrightnessCurve.DefaultCurveId, StringComparison.OrdinalIgnoreCase));
@@ -94,6 +110,9 @@ public class AppConfig
             : new Dictionary<string, bool>(BrightnessCapabilityCache, StringComparer.OrdinalIgnoreCase);
     }
 
+    private static WindowSizeConfig NormalizeWindowSize(WindowSizeConfig? size) =>
+        size is { HasValidSize: true } ? size : new WindowSizeConfig();
+
     /// <summary>查找指定曲线；未找到时回退到内置默认曲线</summary>
     public BrightnessCurve GetBrightnessCurveOrDefault(string? curveId)
     {
@@ -122,6 +141,10 @@ public class AppConfig
             ShowNotifications = true,
             Language = "zh-CN",
             EnableStateRestore = true,
+            HotkeySettingsWindowSize = new WindowSizeConfig(),
+            BrightnessCurveWindowSize = new WindowSizeConfig(),
+            MainWindowSize = new WindowSizeConfig(),
+            HotkeyEditWindowSize = new WindowSizeConfig(),
             BrightnessCurves = new List<BrightnessCurve> { BrightnessCurve.CreateDefault() },
             BrightnessUpdateIntervalMinutes = DefaultBrightnessUpdateIntervalMinutes,
             BrightnessRuntime = new BrightnessRuntimeConfig(),

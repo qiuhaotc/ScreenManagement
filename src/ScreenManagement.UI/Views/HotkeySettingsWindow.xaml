@@ -6,8 +6,10 @@
         xmlns:vm="clr-namespace:ScreenManagement.UI.ViewModels"
         mc:Ignorable="d"
         Title="快捷键设置" Height="500" Width="600"
+        MinWidth="480" MinHeight="400"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource WindowBackgroundBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
         d:DataContext="{d:DesignInstance Type=vm:HotkeySettingsViewModel}">
 
     <Grid Margin="20">
@@ -56,6 +58,20 @@
                                     <!-- 操作按钮 -->
                                     <StackPanel Grid.Column="1" Orientation="Horizontal"
                                                 VerticalAlignment="Center">
+                                        <Button Content="↑" Width="28" Height="28"
+                                                FontSize="12" Margin="0,0,2,0"
+                                                ToolTip="上移"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Command="{Binding DataContext.MoveBindingUpCommand,
+                                                    RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"/>
+                                        <Button Content="↓" Width="28" Height="28"
+                                                FontSize="12" Margin="0,0,4,0"
+                                                ToolTip="下移"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                Command="{Binding DataContext.MoveBindingDownCommand,
+                                                    RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"/>
                                         <Button Content="✎" Width="32" Height="28"
                                                 FontSize="12" Margin="0,0,4,0"
                                                 Style="{StaticResource IconButtonStyle}"

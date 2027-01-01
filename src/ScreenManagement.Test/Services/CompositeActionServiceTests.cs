@@ -391,7 +391,8 @@ public class CompositeActionServiceTests
             _mockLogger.Object,
             mockScheduler.Object,
             mockBrightness.Object,
-            mockMonitors.Object);
+            mockMonitors.Object,
+            new TestTimeProvider());
 
         var binding = new HotkeyBinding
         {
@@ -489,7 +490,8 @@ public class CompositeActionServiceTests
             _mockLogger.Object,
             mockScheduler.Object,
             mockBrightness.Object,
-            mockMonitors.Object);
+            mockMonitors.Object,
+            new TestTimeProvider());
 
         var movieMode = new HotkeyBinding
         {
@@ -525,5 +527,183 @@ public class CompositeActionServiceTests
         currentCurve.Should().Be(BrightnessCurve.DefaultCurveId);
         currentBri.Should().Be(85);
         mockMonitors.Verify(m => m.RefreshAsync(), Times.Exactly(2));
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 亮度延迟配置测试（默认 5 秒，范围 1–10 秒）
+    // ──────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SetBrightness_DefaultDelay_WaitsFiveSecondsThenRefreshesAndApplies()
+    {
+        var config = AppConfig.CreateDefault();
+        config.EnableStateRestore = false;
+        _mockConfigService.Setup(c => c.LoadAsync()).ReturnsAsync(config);
+
+        var mockScheduler = new Mock<IBrightnessSchedulerService>();
+        var mockBrightness = new Mock<IBrightnessService>();
+        var mockMonitors = new Mock<IMonitorEnumerationService>();
+        mockScheduler.Setup(s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 60, false))
+            .Returns(Task.CompletedTask);
+        mockMonitors.Setup(m => m.GetDisplaysAsync()).ReturnsAsync(new List<DisplayInfo>
+        {
+            new() { DeviceId = "disp-1", DisplayName = "Monitor 1", IsActive = true, SupportsBrightness = true }
+        });
+
+        var timeProvider = new TestTimeProvider();
+        var refreshTimes = new List<DateTimeOffset>();
+        mockMonitors.Setup(m => m.RefreshAsync())
+            .Callback(() => refreshTimes.Add(timeProvider.GetUtcNow()))
+            .Returns(Task.CompletedTask);
+
+        var service = new CompositeActionService(
+            _mockDisplayService.Object,
+            _mockHdrService.Object,
+            _mockConfigService.Object,
+            _mockLogger.Object,
+            mockScheduler.Object,
+            mockBrightness.Object,
+            mockMonitors.Object,
+            timeProvider);
+
+        var binding = new HotkeyBinding
+        {
+            Id = "bri-default-delay",
+            ActionType = HotkeyActionType.SetBrightness,
+            BrightnessMode = BrightnessMode.Fixed,
+            TargetBrightness = 60,
+            TargetDisplayIds = ["disp-1"]
+        };
+
+        await service.ExecuteAsync(binding);
+
+        refreshTimes.Should().ContainSingle();
+        refreshTimes[0].Should().Be(timeProvider.StartTime.AddSeconds(5));
+        mockScheduler.Verify(
+            s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 60, false),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Composite_MultipleBrightnessSubActions_UsesConfiguredDelayWithoutCumulativeWait()
+    {
+        var config = AppConfig.CreateDefault();
+        config.EnableStateRestore = false;
+        _mockConfigService.Setup(c => c.LoadAsync()).ReturnsAsync(config);
+
+        var mockScheduler = new Mock<IBrightnessSchedulerService>();
+        var mockBrightness = new Mock<IBrightnessService>();
+        var mockMonitors = new Mock<IMonitorEnumerationService>();
+        mockScheduler.Setup(s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, It.IsAny<int>(), false))
+            .Returns(Task.CompletedTask);
+        mockMonitors.Setup(m => m.GetDisplaysAsync()).ReturnsAsync(new List<DisplayInfo>
+        {
+            new() { DeviceId = "disp-1", DisplayName = "Monitor 1", IsActive = true, SupportsBrightness = true },
+            new() { DeviceId = "disp-2", DisplayName = "Monitor 2", IsActive = true, SupportsBrightness = true }
+        });
+
+        var timeProvider = new TestTimeProvider();
+        var refreshTimes = new List<DateTimeOffset>();
+        mockMonitors.Setup(m => m.RefreshAsync())
+            .Callback(() => refreshTimes.Add(timeProvider.GetUtcNow()))
+            .Returns(Task.CompletedTask);
+
+        var service = new CompositeActionService(
+            _mockDisplayService.Object,
+            _mockHdrService.Object,
+            _mockConfigService.Object,
+            _mockLogger.Object,
+            mockScheduler.Object,
+            mockBrightness.Object,
+            mockMonitors.Object,
+            timeProvider);
+
+        var composite = new HotkeyBinding
+        {
+            Id = "standard-mode",
+            ActionType = HotkeyActionType.CompositeAction,
+            SubActions =
+            [
+                new HotkeyBinding
+                {
+                    Id = "b1",
+                    ActionType = HotkeyActionType.SetBrightness,
+                    BrightnessMode = BrightnessMode.Fixed,
+                    TargetBrightness = 70,
+                    TargetDisplayIds = ["disp-1"]
+                },
+                new HotkeyBinding
+                {
+                    Id = "b2",
+                    ActionType = HotkeyActionType.SetBrightness,
+                    BrightnessMode = BrightnessMode.Fixed,
+                    TargetBrightness = 60,
+                    TargetDisplayIds = ["disp-2"],
+                    BrightnessDelaySeconds = 5
+                }
+            ]
+        };
+
+        await service.ExecuteAsync(composite);
+
+        refreshTimes.Should().ContainSingle();
+        refreshTimes[0].Should().Be(timeProvider.StartTime.AddSeconds(5));
+        mockScheduler.Verify(
+            s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 70, false),
+            Times.Once);
+        mockScheduler.Verify(
+            s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 60, false),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SetBrightness_CustomDelay_WaitsConfiguredSeconds()
+    {
+        var config = AppConfig.CreateDefault();
+        config.EnableStateRestore = false;
+        _mockConfigService.Setup(c => c.LoadAsync()).ReturnsAsync(config);
+
+        var mockScheduler = new Mock<IBrightnessSchedulerService>();
+        var mockBrightness = new Mock<IBrightnessService>();
+        var mockMonitors = new Mock<IMonitorEnumerationService>();
+        mockScheduler.Setup(s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 40, false))
+            .Returns(Task.CompletedTask);
+        mockMonitors.Setup(m => m.GetDisplaysAsync()).ReturnsAsync(new List<DisplayInfo>
+        {
+            new() { DeviceId = "disp-1", DisplayName = "Monitor 1", IsActive = true, SupportsBrightness = true }
+        });
+
+        var timeProvider = new TestTimeProvider();
+        DateTimeOffset? refreshedAt = null;
+        mockMonitors.Setup(m => m.RefreshAsync())
+            .Callback(() => refreshedAt = timeProvider.GetUtcNow())
+            .Returns(Task.CompletedTask);
+
+        var service = new CompositeActionService(
+            _mockDisplayService.Object,
+            _mockHdrService.Object,
+            _mockConfigService.Object,
+            _mockLogger.Object,
+            mockScheduler.Object,
+            mockBrightness.Object,
+            mockMonitors.Object,
+            timeProvider);
+
+        var binding = new HotkeyBinding
+        {
+            Id = "bri-custom-delay",
+            ActionType = HotkeyActionType.SetBrightness,
+            BrightnessMode = BrightnessMode.Fixed,
+            TargetBrightness = 40,
+            TargetDisplayIds = ["disp-1"],
+            BrightnessDelaySeconds = 2
+        };
+
+        await service.ExecuteAsync(binding);
+
+        refreshedAt.Should().Be(timeProvider.StartTime.AddSeconds(2));
+        mockScheduler.Verify(
+            s => s.ApplyFixedBrightnessAsync(It.IsAny<IReadOnlyList<string>?>(), false, 40, false),
+            Times.Once);
     }
 }

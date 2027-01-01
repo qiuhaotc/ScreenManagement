@@ -38,19 +38,22 @@ public partial class HotkeySettingsViewModel : ObservableObject
     private async Task AddBindingAsync()
     {
         var editVm = new HotkeyEditViewModel(_monitorService, _configService);
-        var dialog = new HotkeyEditDialog
+        var config = await _configService.LoadAsync();
+        var dialog = new HotkeyEditDialog(_configService)
         {
             DataContext = editVm,
             Owner = System.Windows.Application.Current.Windows
                 .OfType<HotkeySettingsWindow>()
                 .FirstOrDefault() ?? System.Windows.Application.Current.MainWindow
         };
+        dialog.ApplySavedSize(config.HotkeyEditWindowSize);
 
         if (dialog.ShowDialog() == true)
         {
             var latestConfig = await _configService.LoadAsync();
             _cachedCurves = latestConfig.BrightnessCurves;
             Bindings.Add(HotkeyBindingViewModel.FromModel(editVm.ToModel(), _cachedCurves));
+            NotifyBindingMoveCommands();
         }
     }
 
@@ -61,13 +64,15 @@ public partial class HotkeySettingsViewModel : ObservableObject
 
         var model = binding.ToModel();
         var editVm = new HotkeyEditViewModel(_monitorService, _configService, model);
-        var dialog = new HotkeyEditDialog
+        var config = await _configService.LoadAsync();
+        var dialog = new HotkeyEditDialog(_configService)
         {
             DataContext = editVm,
             Owner = System.Windows.Application.Current.Windows
                 .OfType<HotkeySettingsWindow>()
                 .FirstOrDefault() ?? System.Windows.Application.Current.MainWindow
         };
+        dialog.ApplySavedSize(config.HotkeyEditWindowSize);
 
         if (dialog.ShowDialog() == true)
         {
@@ -76,6 +81,7 @@ public partial class HotkeySettingsViewModel : ObservableObject
             var idx = Bindings.IndexOf(binding);
             if (idx >= 0)
                 Bindings[idx] = HotkeyBindingViewModel.FromModel(editVm.ToModel(), _cachedCurves);
+            NotifyBindingMoveCommands();
         }
     }
 
@@ -83,7 +89,48 @@ public partial class HotkeySettingsViewModel : ObservableObject
     private void DeleteBinding(HotkeyBindingViewModel? binding)
     {
         if (binding != null)
+        {
             Bindings.Remove(binding);
+            NotifyBindingMoveCommands();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveBindingUp))]
+    private void MoveBindingUp(HotkeyBindingViewModel? binding) => MoveBinding(binding, -1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveBindingDown))]
+    private void MoveBindingDown(HotkeyBindingViewModel? binding) => MoveBinding(binding, 1);
+
+    private bool CanMoveBindingUp(HotkeyBindingViewModel? binding) =>
+        binding != null && Bindings.IndexOf(binding) > 0;
+
+    private bool CanMoveBindingDown(HotkeyBindingViewModel? binding)
+    {
+        if (binding == null)
+            return false;
+
+        int index = Bindings.IndexOf(binding);
+        return index >= 0 && index < Bindings.Count - 1;
+    }
+
+    private void MoveBinding(HotkeyBindingViewModel? binding, int offset)
+    {
+        if (binding == null)
+            return;
+
+        int index = Bindings.IndexOf(binding);
+        int newIndex = index + offset;
+        if (index < 0 || newIndex < 0 || newIndex >= Bindings.Count)
+            return;
+
+        Bindings.Move(index, newIndex);
+        NotifyBindingMoveCommands();
+    }
+
+    private void NotifyBindingMoveCommands()
+    {
+        MoveBindingUpCommand.NotifyCanExecuteChanged();
+        MoveBindingDownCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -120,6 +167,7 @@ public partial class HotkeySettingsViewModel : ObservableObject
 
         EnableStateRestore = config.EnableStateRestore;
         ConflictStatus = "✅ 所有快捷键可用";
+        NotifyBindingMoveCommands();
     }
 
     [RelayCommand]

@@ -13,8 +13,19 @@ public class MonitorEnumerationService : IMonitorEnumerationService
     private readonly IHdrService _hdrService;
     private readonly IBrightnessService? _brightnessService;
     private readonly IConfigService? _configService;
+    private static readonly TimeSpan[] CapabilityRetryDelays =
+    [
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(3),
+        TimeSpan.FromSeconds(5)
+    ];
+
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly object _capabilityRetryLock = new();
+    private readonly HashSet<string> _knownSupportedDisplayIds = new(StringComparer.OrdinalIgnoreCase);
     private List<DisplayInfo> _cachedDisplays = new();
+    private HashSet<string> _pendingCapabilityRetryIds = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _capabilityRetryCts;
 
     public MonitorEnumerationService(
         ILogger<MonitorEnumerationService> logger,
@@ -73,7 +84,7 @@ public class MonitorEnumerationService : IMonitorEnumerationService
     /// <inheritdoc />
     public Task RefreshAsync() => RefreshInternalAsync(skipIfPopulated: false);
 
-    private async Task RefreshInternalAsync(bool skipIfPopulated)
+    private async Task RefreshInternalAsync(bool skipIfPopulated, bool allowCapabilityRetry = true)
     {
         await _refreshLock.WaitAsync();
         try
@@ -113,7 +124,12 @@ public class MonitorEnumerationService : IMonitorEnumerationService
                 }
             }
 
+            var previousDisplays = _cachedDisplays;
             _cachedDisplays = displays;
+            if (allowCapabilityRetry)
+            {
+                ScheduleCapabilityRetriesIfNeeded(previousDisplays, displays, config);
+            }
             DisplaysChanged?.Invoke(this, displays.AsReadOnly());
         }
         catch (Exception ex)
@@ -279,13 +295,19 @@ public class MonitorEnumerationService : IMonitorEnumerationService
                     ? null
                     : (cap.UnsupportedReason ?? BrightnessService.DefaultUnsupportedReason);
 
-                // 更新持久化历史能力缓存（仅在值发生变化时触发保存）
-                if (config != null)
+                // 更新持久化历史能力缓存：仅记录/保留“支持亮度”的探测结果。
+                // 显示模式切换后 DDC/CI 可能短暂探测失败，不能用 false 覆盖历史 true，
+                // 否则未激活时无法预配置，且只能重启程序重新探测才能恢复。
+                if (cap.IsSupported)
                 {
-                    if (!config.BrightnessCapabilityCache.TryGetValue(display.DeviceId, out bool prev) ||
-                        prev != cap.IsSupported)
+                    _knownSupportedDisplayIds.Add(display.DeviceId);
+                }
+
+                if (config != null && cap.IsSupported)
+                {
+                    if (!config.BrightnessCapabilityCache.TryGetValue(display.DeviceId, out bool prev) || !prev)
                     {
-                        config.BrightnessCapabilityCache[display.DeviceId] = cap.IsSupported;
+                        config.BrightnessCapabilityCache[display.DeviceId] = true;
                         cacheChanged = true;
                     }
                 }
@@ -313,6 +335,115 @@ public class MonitorEnumerationService : IMonitorEnumerationService
         }
 
         return cacheChanged;
+    }
+
+    /// <summary>
+    /// 在显示模式/拓扑变化后，若存在刚变为激活或历史上支持亮度、但本次探测未拿到亮度通道的显示器，
+    /// 安排延迟重试探测，等待显示器完全开启/DDC/CI 就绪后自动恢复亮度能力。
+    /// </summary>
+    private void ScheduleCapabilityRetriesIfNeeded(
+        List<DisplayInfo> previousDisplays,
+        List<DisplayInfo> displays,
+        AppConfig? config)
+    {
+        // 保留上一轮尚未完成的重试目标，避免显示模式切换引发的多次相邻刷新互相取消重试。
+        HashSet<string> candidates;
+        lock (_capabilityRetryLock)
+        {
+            candidates = new HashSet<string>(_pendingCapabilityRetryIds, StringComparer.OrdinalIgnoreCase);
+        }
+
+        candidates.RemoveWhere(id => !displays.Any(d =>
+            d.IsActive && !d.SupportsBrightness &&
+            string.Equals(d.DeviceId, id, StringComparison.OrdinalIgnoreCase)));
+
+        foreach (var display in displays)
+        {
+            if (!display.IsActive || display.SupportsBrightness)
+                continue;
+
+            bool historicallySupported =
+                _knownSupportedDisplayIds.Contains(display.DeviceId) ||
+                (config != null &&
+                 config.BrightnessCapabilityCache.TryGetValue(display.DeviceId, out bool known) && known);
+
+            // 上一次枚举中未激活/不存在、本次变为激活：典型为切换显示模式后显示器刚开启，
+            // 早期探测可能因显示器尚未就绪而失败，需要延迟重试。
+            bool newlyActive = previousDisplays.Count > 0 && !previousDisplays.Any(p =>
+                string.Equals(p.DeviceId, display.DeviceId, StringComparison.OrdinalIgnoreCase) && p.IsActive);
+
+            if (historicallySupported || newlyActive)
+                candidates.Add(display.DeviceId);
+        }
+
+        if (candidates.Count == 0)
+        {
+            CancellationTokenSource? old = null;
+            lock (_capabilityRetryLock)
+            {
+                _pendingCapabilityRetryIds.Clear();
+                old = _capabilityRetryCts;
+                _capabilityRetryCts = null;
+            }
+            old?.Cancel();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        CancellationTokenSource? previousCts;
+        lock (_capabilityRetryLock)
+        {
+            _pendingCapabilityRetryIds = candidates;
+            previousCts = _capabilityRetryCts;
+            _capabilityRetryCts = cts;
+        }
+        previousCts?.Cancel();
+
+        _logger.LogDebug("Scheduling delayed brightness capability retry for {Count} display(s)", candidates.Count);
+        _ = Task.Run(() => RunCapabilityRetryLoopAsync(candidates, cts));
+    }
+
+    private async Task RunCapabilityRetryLoopAsync(HashSet<string> deviceIds, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            foreach (var delay in CapabilityRetryDelays)
+            {
+                await Task.Delay(delay, token);
+                if (token.IsCancellationRequested)
+                    return;
+
+                await RefreshInternalAsync(skipIfPopulated: false, allowCapabilityRetry: false);
+
+                bool anyPending = _cachedDisplays.Any(d =>
+                    d.IsActive && !d.SupportsBrightness && deviceIds.Contains(d.DeviceId));
+                if (!anyPending)
+                {
+                    _logger.LogInformation("Brightness capability re-probed successfully after display environment change");
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 被后续刷新替代
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Delayed brightness capability retry failed");
+        }
+        finally
+        {
+            lock (_capabilityRetryLock)
+            {
+                if (ReferenceEquals(_capabilityRetryCts, cts))
+                {
+                    _capabilityRetryCts = null;
+                    _pendingCapabilityRetryIds.Clear();
+                }
+            }
+        }
     }
 
     private static void UpdateCurveInfoOnDisplay(DisplayInfo display, AppConfig config)

@@ -15,6 +15,123 @@ public sealed class CurveOptionItem
     public string Name { get; init; } = string.Empty;
 }
 
+/// <summary>
+/// 下拉框选项集合的原地同步工具：尽量复用已有集合与项实例，
+/// 避免重新赋值 ItemsSource 导致 ComboBox 清空 TwoWay 绑定的选中值（如 HDR 目标显示器、亮度曲线）。
+/// </summary>
+internal static class DisplayOptionSync
+{
+    public static void SyncDisplays(ObservableCollection<DisplayInfo> target, IReadOnlyList<DisplayInfo> source)
+    {
+        // 移除已不存在的显示器
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            bool exists = false;
+            for (int j = 0; j < source.Count; j++)
+            {
+                if (string.Equals(source[j].DeviceId, target[i].DeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+
+            if (!exists)
+                target.RemoveAt(i);
+        }
+
+        // 新显示器追加，已有显示器复用原对象并原地更新属性，保持 ComboBox 选中项引用不变
+        for (int i = 0; i < source.Count; i++)
+        {
+            var src = source[i];
+            DisplayInfo? existing = null;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j].DeviceId, src.DeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing = target[j];
+                    break;
+                }
+            }
+
+            if (existing == null)
+            {
+                target.Add(src);
+            }
+            else
+            {
+                CopyDisplayProperties(existing, src);
+            }
+        }
+    }
+
+    private static void CopyDisplayProperties(DisplayInfo target, DisplayInfo source)
+    {
+        target.DisplayName = source.DisplayName;
+        target.IsPrimary = source.IsPrimary;
+        target.IsInternal = source.IsInternal;
+        target.IsActive = source.IsActive;
+        target.SupportsHdr = source.SupportsHdr;
+        target.HdrEnabled = source.HdrEnabled;
+        target.SupportsBrightness = source.SupportsBrightness;
+        target.IsBrightnessCapabilityCached = source.IsBrightnessCapabilityCached;
+        target.BrightnessUnsupportedReason = source.BrightnessUnsupportedReason;
+        target.CurrentBrightness = source.CurrentBrightness;
+        target.BrightnessMethod = source.BrightnessMethod;
+        target.ActiveBrightnessCurveId = source.ActiveBrightnessCurveId;
+        target.ActiveBrightnessCurveName = source.ActiveBrightnessCurveName;
+        target.Bounds = source.Bounds;
+        target.ResolutionX = source.ResolutionX;
+        target.ResolutionY = source.ResolutionY;
+        target.RefreshRate = source.RefreshRate;
+        target.AdapterId = source.AdapterId;
+        target.SourceId = source.SourceId;
+    }
+
+    public static void SyncCurves(ObservableCollection<CurveOptionItem> target, IReadOnlyList<CurveOptionItem> source)
+    {
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            bool exists = false;
+            for (int j = 0; j < source.Count; j++)
+            {
+                if (string.Equals(source[j].Id, target[i].Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+
+            if (!exists)
+                target.RemoveAt(i);
+        }
+
+        for (int i = 0; i < source.Count; i++)
+        {
+            var src = source[i];
+            int existingIndex = -1;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j].Id, src.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingIndex = j;
+                    break;
+                }
+            }
+
+            if (existingIndex < 0)
+            {
+                target.Add(src);
+            }
+            else if (!string.Equals(target[existingIndex].Name, src.Name, StringComparison.Ordinal))
+            {
+                // CurveOptionItem 为不可变项：同名更新时替换项，调用方负责恢复选中值
+                target[existingIndex] = src;
+            }
+        }
+    }
+}
+
 /// <summary>快捷键编辑弹窗中供多选的显示器条目（不支持亮度调节的显示器禁用不可选）</summary>
 public partial class SelectableDisplayItem : ObservableObject
 {

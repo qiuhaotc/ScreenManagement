@@ -97,6 +97,7 @@ public class ConfigServiceTests
             BrightnessCurveId = "custom-night",
             ApplyToAllDisplays = false,
             TargetDisplayIds = [@"\\?\DISPLAY#DEL1234#1"],
+            BrightnessDelaySeconds = 3,
             Modifiers = ModifierKeys.Control | ModifierKeys.Alt,
             Key = 0x74
         });
@@ -112,6 +113,25 @@ public class ConfigServiceTests
         loaded.HotkeyBindings.Should().ContainSingle(b =>
             b.ActionType == HotkeyActionType.SetBrightness &&
             b.BrightnessMode == BrightnessMode.Curve &&
-            b.BrightnessCurveId == "custom-night");
+            b.BrightnessCurveId == "custom-night" &&
+            b.BrightnessDelaySeconds == 3);
+    }
+
+    [Fact]
+    public async Task SaveAndLoad_PreservesWindowSizes()
+    {
+        var original = AppConfig.CreateDefault();
+        original.HotkeySettingsWindowSize = new WindowSizeConfig { Width = 720, Height = 560 };
+        original.BrightnessCurveWindowSize = new WindowSizeConfig { Width = 1024, Height = 768 };
+        original.MainWindowSize = new WindowSizeConfig { Width = 900, Height = 700 };
+        original.HotkeyEditWindowSize = new WindowSizeConfig { Width = 600, Height = 720 };
+
+        await _service.SaveAsync(original);
+        var loaded = await _service.LoadAsync();
+
+        loaded.HotkeySettingsWindowSize.Should().BeEquivalentTo(new { Width = 720d, Height = 560d });
+        loaded.BrightnessCurveWindowSize.Should().BeEquivalentTo(new { Width = 1024d, Height = 768d });
+        loaded.MainWindowSize.Should().BeEquivalentTo(new { Width = 900d, Height = 700d });
+        loaded.HotkeyEditWindowSize.Should().BeEquivalentTo(new { Width = 600d, Height = 720d });
     }
 }

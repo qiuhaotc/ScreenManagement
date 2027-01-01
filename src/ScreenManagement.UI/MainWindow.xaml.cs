@@ -1,7 +1,9 @@
 ﻿using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using ScreenManagement.Business.Interfaces;
+using ScreenManagement.Business.Models;
 using ScreenManagement.Business.Native;
 using ScreenManagement.UI.Services;
 using ScreenManagement.UI.ViewModels;
@@ -26,6 +28,10 @@ public partial class MainWindow : Window
     private readonly IBrightnessSchedulerService _brightnessScheduler;
     private readonly TrayIconService _trayService;
     private readonly NotificationService _notificationService;
+    private readonly double _defaultWidth;
+    private readonly double _defaultHeight;
+    private readonly DispatcherTimer _sizeSaveTimer;
+    private WindowSizeConfig? _lastSavedSize;
 
     public MainWindow(
         MainViewModel viewModel,
@@ -48,12 +54,38 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
+        _defaultWidth = Width;
+        _defaultHeight = Height;
+        WindowSizePersistence.Apply(this, null, _defaultWidth, _defaultHeight);
+
+        _sizeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _sizeSaveTimer.Tick += (_, _) =>
+        {
+            _sizeSaveTimer.Stop();
+            CaptureAndSaveWindowSize();
+        };
+        SizeChanged += (_, _) =>
+        {
+            if (!IsLoaded)
+                return;
+
+            _sizeSaveTimer.Stop();
+            _sizeSaveTimer.Start();
+        };
+
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
         _monitorService.DisplaysChanged += OnDisplaysChanged;
         _displayService.DisplayModeChanged += OnDisplayModeChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    /// <summary>在启动显示前恢复上次主窗口大小（无记录时使用默认大小，并限制在工作区内）</summary>
+    public void ApplySavedSize(WindowSizeConfig? saved)
+    {
+        WindowSizePersistence.Apply(this, saved, _defaultWidth, _defaultHeight);
+        _lastSavedSize = WindowSizePersistence.Capture(this);
     }
 
     /// <summary>
@@ -126,14 +158,49 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        // 关闭窗口时隐藏而非退出（托盘运行）
+        // 关闭窗口时隐藏而非退出（托盘运行），隐藏前记录窗口尺寸
+        _sizeSaveTimer.Stop();
+        CaptureAndSaveWindowSize();
         e.Cancel = true;
         Hide();
     }
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _sizeSaveTimer.Stop();
+        CaptureAndSaveWindowSize();
         DetachSystemEvents();
+    }
+
+    private void CaptureAndSaveWindowSize()
+    {
+        var size = WindowSizePersistence.Capture(this);
+        if (size == null)
+            return;
+
+        if (_lastSavedSize is { HasValidSize: true } last &&
+            Math.Abs(last.Width - size.Width) < 0.5 &&
+            Math.Abs(last.Height - size.Height) < 0.5)
+        {
+            return;
+        }
+
+        _lastSavedSize = size;
+        _ = SaveWindowSizeAsync(size);
+    }
+
+    private async Task SaveWindowSizeAsync(WindowSizeConfig size)
+    {
+        try
+        {
+            var config = await _configService.LoadAsync();
+            config.MainWindowSize = size;
+            await _configService.SaveAsync(config);
+        }
+        catch
+        {
+            // 窗口尺寸记忆失败不影响正常使用
+        }
     }
 
     internal void DetachSystemEvents()

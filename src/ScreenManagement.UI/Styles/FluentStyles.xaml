@@ -97,10 +97,9 @@
             </Setter.Value>
         </Setter>
         <Style.Triggers>
+            <!-- 悬停仅轻微加深底色，不变蓝，避免被误认为当前选中的显示模式 -->
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-                <Setter Property="Foreground" Value="White"/>
-                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                <Setter Property="Background" Value="{StaticResource TagBackgroundBrush}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -126,6 +125,9 @@
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="#E8E8EC"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.35"/>
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -158,15 +160,22 @@
         </Setter>
     </Style>
 
+    <!-- ===== 字体定义 ===== -->
+    <!-- 嵌入 HarmonyOS Sans SC（Regular/Bold 字重），不依赖本机安装 -->
+    <FontFamily x:Key="AppFontFamily">/ScreenManagement;component/Resources/Fonts/HarmonyOS_Sans_SC/#HarmonyOS Sans SC</FontFamily>
+
     <!-- ===== 全局文本样式 ===== -->
+    <!-- 注意：不要在隐式 TextBlock 样式中设置 Foreground，否则会覆盖
+         按钮模板内继承的 Foreground（蓝色底色的按钮会变成黑字）。
+         默认文字颜色改由 Window 的 Foreground 沿继承链下发。 -->
     <Style TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="FontFamily" Value="Segoe UI"/>
+        <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
     </Style>
 
     <Style TargetType="Window">
-        <Setter Property="FontFamily" Value="Segoe UI"/>
+        <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
         <Setter Property="Background" Value="{StaticResource WindowBackgroundBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
     </Style>
 
 </ResourceDictionary>

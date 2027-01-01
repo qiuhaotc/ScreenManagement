@@ -45,8 +45,9 @@ public sealed class BrightnessCurveCanvas : FrameworkElement
     private static readonly WpfBrush NowPillBgBrush = CreateFrozenBrush(WpfColor.FromArgb(235, 255, 244, 232));
     private static readonly WpfBrush TooltipBgBrush = CreateFrozenBrush(WpfColor.FromArgb(230, 32, 34, 38));
     private static readonly WpfBrush SelectedFillBrush = CreateFrozenBrush(WpfColor.FromRgb(0, 120, 212));
-    private static readonly Typeface LabelTypeface = new(new WpfFontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-    private static readonly Typeface BoldTypeface = new(new WpfFontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly WpfFontFamily AppFontFamily = new("pack://application:,,,/ScreenManagement;component/Resources/Fonts/HarmonyOS_Sans_SC/#HarmonyOS Sans SC");
+    private static readonly Typeface LabelTypeface = new(AppFontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface BoldTypeface = new(AppFontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
     private BrightnessCurvePointViewModel? _draggingPoint;
     private BrightnessCurvePointViewModel? _hoveredPoint;

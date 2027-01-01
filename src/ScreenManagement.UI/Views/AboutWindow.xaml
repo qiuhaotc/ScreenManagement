@@ -9,6 +9,7 @@
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{StaticResource WindowBackgroundBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
         d:DataContext="{d:DesignInstance Type=vm:AboutViewModel}">
 
     <Grid Margin="28">

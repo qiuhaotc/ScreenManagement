@@ -41,6 +41,7 @@ public partial class HotkeyEditViewModel : ObservableObject
     [ObservableProperty] private int _targetBrightness = 60;
     [ObservableProperty] private string? _brightnessCurveId = BrightnessCurve.DefaultCurveId;
     [ObservableProperty] private bool _applyToAllDisplays = true;
+    [ObservableProperty] private int _brightnessDelaySeconds = HotkeyBinding.DefaultBrightnessDelaySeconds;
     [ObservableProperty] private ObservableCollection<CurveOptionItem> _availableCurves = new();
     [ObservableProperty] private ObservableCollection<SelectableDisplayItem> _selectableDisplays = new();
 
@@ -139,6 +140,7 @@ public partial class HotkeyEditViewModel : ObservableObject
                 ? BrightnessCurve.DefaultCurveId
                 : existing.BrightnessCurveId;
             ApplyToAllDisplays = existing.ApplyToAllDisplays;
+            BrightnessDelaySeconds = existing.GetBrightnessDelaySeconds();
             if (existing.TargetDisplayIds != null && existing.TargetDisplayIds.Count > 0)
             {
                 _pendingSelectedDisplayIds = existing.TargetDisplayIds.ToList();
@@ -199,6 +201,10 @@ public partial class HotkeyEditViewModel : ObservableObject
                 ? (string.IsNullOrWhiteSpace(BrightnessCurveId) ? BrightnessCurve.DefaultCurveId : BrightnessCurveId)
                 : null,
             ApplyToAllDisplays = IsSetBrightness && ApplyToAllDisplays,
+            BrightnessDelaySeconds = IsSetBrightness
+                ? Math.Clamp(BrightnessDelaySeconds,
+                    HotkeyBinding.MinBrightnessDelaySeconds, HotkeyBinding.MaxBrightnessDelaySeconds)
+                : null,
             TargetDisplayIds = brightnessTargets,
             Modifiers = GetModifiers(),
             Key = KeyCode,
@@ -212,9 +218,47 @@ public partial class HotkeyEditViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadDisplaysAsync()
     {
+        // 先用缓存快速渲染，再主动重新探测硬件能力：切换显示模式后早先的探测可能因显示器尚未就绪
+        // 而把可用显示器误判为不支持亮度，只读缓存会导致重启前都无法配置。
+        await ApplyDisplaysAsync();
+        try
+        {
+            await _monitorService.RefreshAsync();
+            await ApplyDisplaysAsync();
+        }
+        catch
+        {
+            // 刷新失败时保留已加载的缓存列表
+        }
+    }
+
+    private async Task ApplyDisplaysAsync()
+    {
         var displays = await _monitorService.GetDisplaysAsync();
         _cachedDisplays = displays.ToList();
-        AvailableDisplays = new ObservableCollection<DisplayInfo>(_cachedDisplays);
+
+        // 原地同步可选显示器，避免替换 ItemsSource 导致 HDR 目标显示器下拉框的选中值被双向绑定清空
+        string? previousTargetDisplayId = TargetDisplayId;
+        var subTargetDisplayIds = SubActions.Select(s => (Sub: s, TargetDisplayId: s.TargetDisplayId)).ToList();
+
+        DisplayOptionSync.SyncDisplays(AvailableDisplays, _cachedDisplays);
+
+        if (string.IsNullOrWhiteSpace(TargetDisplayId) &&
+            !string.IsNullOrWhiteSpace(previousTargetDisplayId) &&
+            _cachedDisplays.Any(d => string.Equals(d.DeviceId, previousTargetDisplayId, StringComparison.OrdinalIgnoreCase)))
+        {
+            TargetDisplayId = previousTargetDisplayId;
+        }
+
+        foreach (var entry in subTargetDisplayIds)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Sub.TargetDisplayId) &&
+                !string.IsNullOrWhiteSpace(entry.TargetDisplayId) &&
+                _cachedDisplays.Any(d => string.Equals(d.DeviceId, entry.TargetDisplayId, StringComparison.OrdinalIgnoreCase)))
+            {
+                entry.Sub.TargetDisplayId = entry.TargetDisplayId;
+            }
+        }
 
         await ReloadCurvesAsync();
         SyncSelectableDisplays();
@@ -225,12 +269,21 @@ public partial class HotkeyEditViewModel : ObservableObject
         var config = await _configService.LoadAsync();
         config.EnsureDefaults();
 
+        string? previousCurveId = BrightnessCurveId;
         _cachedCurves = config.BrightnessCurves
             .Select(c => new CurveOptionItem { Id = c.Id, Name = c.Name })
             .ToList();
-        AvailableCurves = new ObservableCollection<CurveOptionItem>(_cachedCurves);
+        DisplayOptionSync.SyncCurves(AvailableCurves, _cachedCurves);
 
-        if (_cachedCurves.Count > 0 &&
+        // 优先恢复刷新前选择的曲线（避免替换同名曲线项时选中值被清空），否则回退到首条曲线
+        if (!string.IsNullOrWhiteSpace(previousCurveId) &&
+            (string.IsNullOrWhiteSpace(BrightnessCurveId) ||
+             !string.Equals(BrightnessCurveId, previousCurveId, StringComparison.OrdinalIgnoreCase)) &&
+            _cachedCurves.Any(c => string.Equals(c.Id, previousCurveId, StringComparison.OrdinalIgnoreCase)))
+        {
+            BrightnessCurveId = previousCurveId;
+        }
+        else if (_cachedCurves.Count > 0 &&
             (string.IsNullOrWhiteSpace(BrightnessCurveId) ||
              _cachedCurves.All(c => !string.Equals(c.Id, BrightnessCurveId, StringComparison.OrdinalIgnoreCase))))
         {
@@ -243,9 +296,26 @@ public partial class HotkeyEditViewModel : ObservableObject
 
     private void SyncSelectableDisplays()
     {
-        var selectedSet = SelectableDisplays.Count > 0
-            ? SelectableDisplays.Where(d => d.IsSelected).Select(d => d.DeviceId).ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : _pendingSelectedDisplayIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 将旧列表中用户的勾选变化同步到待选集合；因能力探测失败而暂时不可选的历史已选显示器
+        // 保留其 ID，待刷新为支持亮度后自动恢复勾选。
+        if (SelectableDisplays.Count > 0)
+        {
+            var selectableIds = SelectableDisplays
+                .Where(d => d.SupportsBrightness)
+                .Select(d => d.DeviceId)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            _pendingSelectedDisplayIds.RemoveAll(id => selectableIds.Contains(id));
+            foreach (var selectedId in SelectableDisplays
+                         .Where(d => d.SupportsBrightness && d.IsSelected)
+                         .Select(d => d.DeviceId))
+            {
+                if (!_pendingSelectedDisplayIds.Contains(selectedId, StringComparer.OrdinalIgnoreCase))
+                    _pendingSelectedDisplayIds.Add(selectedId);
+            }
+        }
+
+        var selectedSet = _pendingSelectedDisplayIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         SelectableDisplays = new ObservableCollection<SelectableDisplayItem>(
             _cachedDisplays.Select(d => SelectableDisplayItem.FromDisplay(d, selectedSet.Contains(d.DeviceId))));
@@ -266,6 +336,7 @@ public partial class HotkeyEditViewModel : ObservableObject
         if (owner != null)
             curveWindow.Owner = owner;
 
+        await curveWindow.PrepareAsync();
         curveWindow.ShowDialog();
         await ReloadCurvesAsync();
     }
@@ -291,13 +362,55 @@ public partial class HotkeyEditViewModel : ObservableObject
         var sub = new SubActionViewModel();
         sub.SyncOptions(_cachedDisplays, _cachedCurves);
         SubActions.Add(sub);
+        NotifySubActionMoveCommands();
     }
 
     [RelayCommand]
     private void RemoveSubAction(SubActionViewModel? sub)
     {
         if (sub != null)
+        {
             SubActions.Remove(sub);
+            NotifySubActionMoveCommands();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveSubActionUp))]
+    private void MoveSubActionUp(SubActionViewModel? sub) => MoveSubAction(sub, -1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveSubActionDown))]
+    private void MoveSubActionDown(SubActionViewModel? sub) => MoveSubAction(sub, 1);
+
+    private bool CanMoveSubActionUp(SubActionViewModel? sub) =>
+        sub != null && SubActions.IndexOf(sub) > 0;
+
+    private bool CanMoveSubActionDown(SubActionViewModel? sub)
+    {
+        if (sub == null)
+            return false;
+
+        int index = SubActions.IndexOf(sub);
+        return index >= 0 && index < SubActions.Count - 1;
+    }
+
+    private void MoveSubAction(SubActionViewModel? sub, int offset)
+    {
+        if (sub == null)
+            return;
+
+        int index = SubActions.IndexOf(sub);
+        int newIndex = index + offset;
+        if (index < 0 || newIndex < 0 || newIndex >= SubActions.Count)
+            return;
+
+        SubActions.Move(index, newIndex);
+        NotifySubActionMoveCommands();
+    }
+
+    private void NotifySubActionMoveCommands()
+    {
+        MoveSubActionUpCommand.NotifyCanExecuteChanged();
+        MoveSubActionDownCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]

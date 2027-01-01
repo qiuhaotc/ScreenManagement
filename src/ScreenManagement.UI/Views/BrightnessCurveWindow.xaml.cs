@@ -1,5 +1,8 @@
 using System.Windows;
 using System.Windows.Threading;
+using ScreenManagement.Business.Interfaces;
+using ScreenManagement.Business.Models;
+using ScreenManagement.UI.Services;
 using ScreenManagement.UI.ViewModels;
 
 namespace ScreenManagement.UI.Views;
@@ -8,20 +11,24 @@ namespace ScreenManagement.UI.Views;
 public partial class BrightnessCurveWindow : Window
 {
     private readonly BrightnessCurveViewModel _viewModel;
+    private readonly IConfigService _configService;
     private readonly DispatcherTimer _clockTimer;
+    private readonly double _defaultWidth;
+    private readonly double _defaultHeight;
+    private WindowSizeConfig? _closingSize;
+    private bool _prepared;
 
-    public BrightnessCurveWindow(BrightnessCurveViewModel viewModel)
+    public BrightnessCurveWindow(BrightnessCurveViewModel viewModel, IConfigService configService)
     {
         _viewModel = viewModel;
+        _configService = configService;
         DataContext = viewModel;
         InitializeComponent();
 
-        // 若屏幕工作区较小（高 DPI 或小屏），自动适配工作区大小避免窗口超出屏幕
-        var workArea = SystemParameters.WorkArea;
-        if (workArea.Height > 0 && Height > workArea.Height - 24)
-            Height = Math.Max(MinHeight, workArea.Height - 24);
-        if (workArea.Width > 0 && Width > workArea.Width - 24)
-            Width = Math.Max(MinWidth, workArea.Width - 24);
+        _defaultWidth = Width;
+        _defaultHeight = Height;
+        // 无历史上次尺寸时使用 XAML 默认大小，并在屏幕工作区较小时自动适配避免超出屏幕
+        WindowSizePersistence.Apply(this, null, _defaultWidth, _defaultHeight);
 
         CurveCanvas.PointAddRequested += (mins, bri) => _viewModel.AddPointAt(mins, bri);
         CurveCanvas.PointRemoveRequested += pt => _viewModel.RemovePoint(pt);
@@ -38,11 +45,47 @@ public partial class BrightnessCurveWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await _viewModel.LoadAsync();
+            await PrepareAsync();
             _clockTimer.Start();
         };
 
-        Closed += (_, _) => _clockTimer.Stop();
+        Closing += (_, _) => _closingSize = WindowSizePersistence.Capture(this);
+        Closed += async (_, _) =>
+        {
+            _clockTimer.Stop();
+            await SaveWindowSizeAsync();
+        };
+    }
+
+    /// <summary>在窗口显示前加载配置并恢复上次窗口大小，避免先显示默认尺寸再跳变</summary>
+    public async Task PrepareAsync()
+    {
+        if (_prepared)
+            return;
+
+        await _viewModel.LoadAsync();
+
+        var config = await _configService.LoadAsync();
+        WindowSizePersistence.Apply(this, config.BrightnessCurveWindowSize, _defaultWidth, _defaultHeight);
+        _prepared = true;
+    }
+
+    private async Task SaveWindowSizeAsync()
+    {
+        try
+        {
+            var size = _closingSize ?? WindowSizePersistence.Capture(this);
+            if (size == null)
+                return;
+
+            var config = await _configService.LoadAsync();
+            config.BrightnessCurveWindowSize = size;
+            await _configService.SaveAsync(config);
+        }
+        catch
+        {
+            // 窗口尺寸记忆失败不影响正常关闭
+        }
     }
 
     private void PointTime_LostFocus(object sender, RoutedEventArgs e)

@@ -23,6 +23,7 @@ public partial class SubActionViewModel : ObservableObject
     [ObservableProperty] private int _targetBrightness = 60;
     [ObservableProperty] private string? _brightnessCurveId = BrightnessCurve.DefaultCurveId;
     [ObservableProperty] private bool _applyToAllDisplays = true;
+    [ObservableProperty] private int _brightnessDelaySeconds = HotkeyBinding.DefaultBrightnessDelaySeconds;
     [ObservableProperty] private ObservableCollection<CurveOptionItem> _availableCurves = new();
     [ObservableProperty] private ObservableCollection<SelectableDisplayItem> _selectableDisplays = new();
 
@@ -74,25 +75,60 @@ public partial class SubActionViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowSpecificDisplays));
     }
 
-    /// <summary>刷新可选显示器与曲线列表，并尽量保留已勾选项</summary>
+    /// <summary>刷新可选显示器与曲线列表，并尽量保留已勾选项与下拉框选中值</summary>
     public void SyncOptions(
         IReadOnlyList<DisplayInfo> displays,
         IReadOnlyList<CurveOptionItem> curves)
     {
-        AvailableDisplays = new ObservableCollection<DisplayInfo>(displays);
-        AvailableCurves = new ObservableCollection<CurveOptionItem>(curves);
+        string? previousCurveId = BrightnessCurveId;
+        string? previousTargetDisplayId = TargetDisplayId;
 
-        // 确保当前选中的曲线 ID 在列表中有效
-        if (curves.Count > 0 &&
+        // 原地同步选项集合，避免替换 ItemsSource 导致 ComboBox 双向绑定的选中值被清空
+        DisplayOptionSync.SyncDisplays(AvailableDisplays, displays);
+        DisplayOptionSync.SyncCurves(AvailableCurves, curves);
+
+        if (string.IsNullOrWhiteSpace(TargetDisplayId) &&
+            !string.IsNullOrWhiteSpace(previousTargetDisplayId) &&
+            displays.Any(d => string.Equals(d.DeviceId, previousTargetDisplayId, StringComparison.OrdinalIgnoreCase)))
+        {
+            TargetDisplayId = previousTargetDisplayId;
+        }
+
+        // 优先恢复刷新前选择的曲线，否则确保当前选中的曲线 ID 在列表中有效
+        if (!string.IsNullOrWhiteSpace(previousCurveId) &&
+            (string.IsNullOrWhiteSpace(BrightnessCurveId) ||
+             !string.Equals(BrightnessCurveId, previousCurveId, StringComparison.OrdinalIgnoreCase)) &&
+            curves.Any(c => string.Equals(c.Id, previousCurveId, StringComparison.OrdinalIgnoreCase)))
+        {
+            BrightnessCurveId = previousCurveId;
+        }
+        else if (curves.Count > 0 &&
             (string.IsNullOrWhiteSpace(BrightnessCurveId) ||
              curves.All(c => !string.Equals(c.Id, BrightnessCurveId, StringComparison.OrdinalIgnoreCase))))
         {
             BrightnessCurveId = curves[0].Id;
         }
 
-        var selectedSet = SelectableDisplays.Count > 0
-            ? SelectableDisplays.Where(d => d.IsSelected).Select(d => d.DeviceId).ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : _pendingSelectedDisplayIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 将旧列表中用户的勾选变化同步到待选集合；因能力探测失败而暂时不可选的历史已选显示器
+        // 保留其 ID，待刷新为支持亮度后自动恢复勾选。
+        if (SelectableDisplays.Count > 0)
+        {
+            var selectableIds = SelectableDisplays
+                .Where(d => d.SupportsBrightness)
+                .Select(d => d.DeviceId)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            _pendingSelectedDisplayIds.RemoveAll(id => selectableIds.Contains(id));
+            foreach (var selectedId in SelectableDisplays
+                         .Where(d => d.SupportsBrightness && d.IsSelected)
+                         .Select(d => d.DeviceId))
+            {
+                if (!_pendingSelectedDisplayIds.Contains(selectedId, StringComparer.OrdinalIgnoreCase))
+                    _pendingSelectedDisplayIds.Add(selectedId);
+            }
+        }
+
+        var selectedSet = _pendingSelectedDisplayIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         SelectableDisplays = new ObservableCollection<SelectableDisplayItem>(
             displays.Select(d => SelectableDisplayItem.FromDisplay(d, selectedSet.Contains(d.DeviceId))));
@@ -128,7 +164,8 @@ public partial class SubActionViewModel : ObservableObject
             BrightnessCurveId = string.IsNullOrWhiteSpace(model.BrightnessCurveId)
                 ? BrightnessCurve.DefaultCurveId
                 : model.BrightnessCurveId,
-            ApplyToAllDisplays = model.ApplyToAllDisplays
+            ApplyToAllDisplays = model.ApplyToAllDisplays,
+            BrightnessDelaySeconds = model.GetBrightnessDelaySeconds()
         };
 
         if (model.TargetDisplayIds != null && model.TargetDisplayIds.Count > 0)
@@ -174,6 +211,10 @@ public partial class SubActionViewModel : ObservableObject
                 ? (string.IsNullOrWhiteSpace(BrightnessCurveId) ? BrightnessCurve.DefaultCurveId : BrightnessCurveId)
                 : null,
             ApplyToAllDisplays = IsSetBrightness && ApplyToAllDisplays,
+            BrightnessDelaySeconds = IsSetBrightness
+                ? Math.Clamp(BrightnessDelaySeconds,
+                    HotkeyBinding.MinBrightnessDelaySeconds, HotkeyBinding.MaxBrightnessDelaySeconds)
+                : null,
             TargetDisplayIds = targetIds,
             IsEnabled = true
         };
